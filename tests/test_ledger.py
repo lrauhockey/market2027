@@ -298,6 +298,9 @@ def test_fractional_split_without_quote_changes_nothing(ledger):
         ledger.apply_split("XYZ", 1, 3)
     with pytest.raises(ValueError):
         ledger.apply_split("XYZ", 1, 3, quote("330", "OTHER"))
+    for price in ("0", "-1000000"):
+        with pytest.raises(ValueError):
+            ledger.apply_split("XYZ", 1, 3, quote(price))
     assert (state(ledger, A), state(ledger, B)) == before
 
 
@@ -403,3 +406,36 @@ def test_floats_raise_type_error(ledger, req, q):
     with pytest.raises(TypeError):
         ledger.submit(order("buy", **req), q)
     assert ledger.orders(A) == []
+
+
+@pytest.mark.parametrize("req, q", [
+    ({"quantity": Decimal("NaN")}, quote("100")),
+    ({"quantity": Decimal("Infinity")}, quote("100")),
+    ({"quantity": 1}, quote("NaN")),
+])
+def test_non_finite_numbers_raise_value_error(ledger, req, q):
+    with pytest.raises(ValueError):
+        ledger.submit(order("buy", **req), q)
+    assert ledger.orders(A) == []
+
+
+# ---- the same symbol as stock and crypto ----
+
+def test_sell_of_other_asset_class_is_insufficient_position(ledger):
+    ledger.submit(order("buy", "BTC", quantity=100), quote("40", "BTC"))
+    before = state(ledger)
+    r = ledger.submit(order("sell", "BTC", asset_class="crypto", quantity=100),
+                      quote("900", "BTC", "crypto"))
+    assert r.reject_reason == "insufficient_position"
+    assert state(ledger) == before
+
+
+def test_buy_of_other_asset_class_raises_and_stores_nothing(ledger):
+    ledger.submit(order("buy", "ETH", quantity=1), quote("40", "ETH"))
+    before = (state(ledger), ledger.orders(A))
+    with pytest.raises(ValueError):
+        ledger.submit(order("buy", "ETH", asset_class="crypto", quantity=Decimal("0.5")),
+                      quote("3000", "ETH", "crypto"))
+    assert (state(ledger), ledger.orders(A)) == before
+    [pos] = ledger.positions(A)
+    assert pos["asset_class"] == "stock" and pos["quantity"] == 1

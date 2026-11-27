@@ -163,6 +163,8 @@ def _check_number(name, value):
         raise TypeError(f"{name} is a float; use Decimal or int")
     if not isinstance(value, (Decimal, int)):
         raise TypeError(f"{name} must be Decimal or int, not {type(value).__name__}")
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise ValueError(f"{name} must be a finite number, not {value}")
 
 
 def _insert_journal(conn, competitor_id, kind, symbol, fill_id, amount_cents, realized_pnl_cents,
@@ -245,6 +247,15 @@ class Ledger:
         conn = self.conn
         notional = None if order.notional is None else Decimal(order.notional)
         quantity = None if order.quantity is None else Decimal(order.quantity)
+        if order.side == "buy":
+            held_class = conn.execute(
+                "SELECT asset_class FROM positions WHERE competitor_id = ? AND symbol = ?",
+                (order.competitor_id, order.symbol),
+            ).fetchone()
+            if held_class is not None and held_class[0] != order.asset_class:
+                raise ValueError(
+                    f"{order.symbol} is already held as {held_class[0]}, not {order.asset_class}"
+                )
         reason, fill = self._decide(order, quote, now, quantity, notional)
         order_id = conn.execute(
             "INSERT INTO orders (order_key, competitor_id, symbol, asset_class, side, quantity,"
@@ -321,7 +332,7 @@ class Ledger:
         rounding = ROUND_CEILING if order.side == "buy" else ROUND_FLOOR
         gross_cents = int((quantity * price * 100).to_integral_value(rounding))
 
-        held_qty, held_cost = self._position(order.competitor_id, order.symbol)
+        held_qty, held_cost = self._position(order.competitor_id, order.symbol, order.asset_class)
         if order.side == "buy":
             cash = self.conn.execute(
                 "SELECT cash_cents FROM cash WHERE competitor_id = ?", (order.competitor_id,)
@@ -332,10 +343,12 @@ class Ledger:
             return "insufficient_position", None
         return None, (quantity, price, gross_cents, held_qty, held_cost)
 
-    def _position(self, competitor_id, symbol):
+    def _position(self, competitor_id, symbol, asset_class):
+        """Quantity and cost basis held; a holding of the other asset class counts as none."""
         row = self.conn.execute(
-            "SELECT quantity, cost_basis_cents FROM positions WHERE competitor_id = ? AND symbol = ?",
-            (competitor_id, symbol),
+            "SELECT quantity, cost_basis_cents FROM positions"
+            " WHERE competitor_id = ? AND symbol = ? AND asset_class = ?",
+            (competitor_id, symbol, asset_class),
         ).fetchone()
         if row is None:
             return Decimal(0), 0
@@ -386,8 +399,9 @@ class Ledger:
                 cash_in_lieu = 0
                 removed = 0
                 if remainder:
-                    if quote is None or quote.symbol != symbol or quote.asset_class != "stock":
-                        raise ValueError(f"split of {symbol} leaves a fraction and needs a quote")
+                    if (quote is None or quote.symbol != symbol or quote.asset_class != "stock"
+                            or quote.price <= 0):
+                        raise ValueError(f"split of {symbol} leaves a fraction and needs a quote with a positive price")
                     cash_in_lieu = int(
                         (Decimal(remainder) * quote.price * 100 / denominator).to_integral_value(ROUND_FLOOR)
                     )
