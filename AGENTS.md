@@ -8,9 +8,13 @@ during 2027 against the S&P 500. **Read `docs/PLAN.md` before any work**: it
 holds the rules, decisions and layout. Work is defined by the user stories in
 `factory/stories/`, listed in order in `factory/backlog.md`.
 Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
+The strategy interface, schedules, runs and the worker are in `docs/RUNNER.md`.
 
-Layout: the contest engine (ledger, fills) lives in `engine/`; season dates, cash,
-slippage and competitors are in `config/season.toml`.
+Layout: the contest engine (ledger, fills, runner, schedules) lives in `engine/`;
+each strategy lives in `strategies/<name>/` and is registered in
+`strategies/__init__.py`; `worker.py` is the scheduler process; season dates,
+cash, slippage and competitors are in `config/season.toml` (dev season:
+`config/season-dev.toml`).
 
 ## Fresh checkout setup
 ```bash
@@ -32,6 +36,9 @@ dev server never starts the scheduler.
 - Lint (whole repo): `venv/bin/ruff check .`
 - Type-check: none
 - Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`
+- Run the worker (scheduler): `venv/bin/python worker.py --db PATH [--season config/season.toml]`
+- Run one strategy once: `venv/bin/python scripts/run_strategy.py COMPETITOR --db PATH [--season FILE] [--schedule NAME] [--dry-run]`
+  (`--list` lists the competitors)
 
 ## Safety
 - Never send an order to a broker. No code may call a trading or order endpoint;
