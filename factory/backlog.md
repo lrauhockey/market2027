@@ -5,9 +5,9 @@ with its job id. The plan is in `docs/PLAN.md`.
 
 ## Test run first
 - [x] S01 App skeleton (story: factory/stories/S01-skeleton.md) → 001-app-skeleton
-- [ ] S02 Ledger and fills (story: factory/stories/S02-ledger.md; after: S01)
-- [ ] S03 Market data and calendar (story: factory/stories/S03-market-data.md; after: S01)
-- [ ] S07 Model configuration and LLM calls (story: factory/stories/S07-llm.md; after: S01)
+- [x] S02 Ledger and fills (story: factory/stories/S02-ledger.md; after: S01) → 002-ledger-fills
+- [x] S03 Market data and calendar (story: factory/stories/S03-market-data.md; after: S01) → 003-market-data-calendar
+- [x] S07 Model configuration and LLM calls (story: factory/stories/S07-llm.md; after: S01) → 004-model-config-llm
 - [ ] S04 Strategy runner and scheduler (story: factory/stories/S04-runner.md; after: S02, S03)
 - [ ] S12 AI crypto portfolios (story: factory/stories/S12-ai-crypto.md; after: S04, S07)
 - [ ] S17 Test run before the season (story: factory/stories/S17-test-run.md; after: S04)
