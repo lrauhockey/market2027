@@ -61,6 +61,9 @@ def send(session, spec, key, system, prompt, max_tokens, timeout):
     except requests.RequestException as exc:
         # Only the type: the exception text can hold header values, the key among them.
         raise ProviderError(f"{spec.provider} {spec.model}: network error {type(exc).__name__}", True) from None
+    except UnicodeError as exc:
+        # A key with a non-latin-1 character cannot go in a header; a retry cannot fix it.
+        raise ProviderError(f"{spec.provider} {spec.model}: request not sent ({type(exc).__name__})", False) from None
     status = response.status_code
     if not 200 <= status < 300:
         retryable = status == 429 or status >= 500
@@ -68,7 +71,7 @@ def send(session, spec, key, system, prompt, max_tokens, timeout):
         raise ProviderError(f"{spec.provider} {spec.model}: HTTP {status} {text}", retryable)
     try:
         return parse(response.json())
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError) as exc:
         raise ProviderError(f"{spec.provider} {spec.model}: unexpected response body ({type(exc).__name__})", False) from None
 
 

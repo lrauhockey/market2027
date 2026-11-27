@@ -5,6 +5,7 @@ Sends one request to each slot's primary and to each configured backup (no
 retry, no fallback), asking for {"ok": true}. Writes no file and no database.
 Exit status 0 when every model answered ok, 1 otherwise.
 """
+import logging
 import sys
 from pathlib import Path
 
@@ -41,12 +42,15 @@ def ping(models, keys, session, out=print, monotonic=None):
                     f" {attempt.latency_ms} ms, tokens {attempt.input_tokens} in"
                     f" / {attempt.output_tokens} out")
             if attempt.error is not None:
-                line += f" ({attempt.error})"
+                # One line per model, even when an error body spans several lines.
+                line += f" ({' '.join(str(attempt.error).split())})"
             out(line)
     return 0 if all_ok else 1
 
 
 def main():
+    # The summary lines say it all; keep the llm warnings off stderr.
+    logging.getLogger("llm").addHandler(logging.NullHandler())
     models = load_models(ROOT / "config" / "models.toml")
     return ping(models, None, requests.Session())
 

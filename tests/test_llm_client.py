@@ -414,3 +414,29 @@ def test_validate_message_with_lone_surrogate_is_stored(tmp_path, store):
     rows = store.calls(COMPETITOR)
     assert [r["outcome"] for r in rows] == ["invalid_reply"] * 2
     assert "\\ud800" in rows[0]["error"]
+
+
+@pytest.mark.parametrize(("slot", "header"), [("claude", "sk-abc\u2026"), ("openai", "Bearer sk-abc\u2026")])
+def test_key_that_cannot_go_in_a_header_is_provider_error(tmp_path, store, caplog, slot, header):
+    # What http.client raises while writing a header that is not latin-1.
+    error = UnicodeEncodeError("latin-1", header, len(header) - 1, len(header), "ordinal not in range(256)")
+    session = FakeSession(default=error)
+    key = "sk-abc\u2026"
+    keys = {"CLAUDE_API_KEY": key, "OPENAI_API_KEY": key, "OPENROUTER_API_KEY": key}
+    with caplog.at_level(logging.INFO, logger="llm"), pytest.raises(ProviderError) as info:
+        call(client(models(tmp_path), session, store, keys), slot)
+    assert len(session.calls) == 1  # not retried
+    rows = store.calls(COMPETITOR)
+    assert [r["outcome"] for r in rows] == ["provider_error"]
+    assert info.value.__cause__ is None and info.value.__suppress_context__
+    for text in (str(info.value), repr(info.value), caplog.text, repr(rows)):
+        assert "sk-abc" not in text
+
+
+def test_deeply_nested_response_body_is_provider_error(tmp_path):
+    class Deep(FakeResponse):
+        def json(self):
+            raise RecursionError("maximum recursion depth exceeded")
+
+    with pytest.raises(ProviderError):
+        call(client(models(tmp_path), FakeSession(default=Deep(200))))

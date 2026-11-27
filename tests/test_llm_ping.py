@@ -1,7 +1,7 @@
 import importlib.util
 from pathlib import Path
 
-from llm_fakes import KEYS, FakeMonotonic, FakeSession, models
+from llm_fakes import KEYS, FakeMonotonic, FakeResponse, FakeSession, models
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ping_models", ROOT / "scripts" / "ping_models.py")
@@ -54,3 +54,13 @@ def test_wrong_answer_or_failure_is_not_ok_and_not_retried(tmp_path):
     assert ": invalid_reply " in lines[0]
     assert ": provider_error " in lines[1]
     assert len(session.calls) == 4
+
+
+def test_multi_line_error_body_stays_on_one_line(tmp_path):
+    body = '{\n  "error": {\n    "message": "Invalid API key",\n    "type": "auth"\n  }\n}'
+    session = FakeSession(default=FakeResponse(401, None, body))
+    status, lines = run(models(tmp_path), KEYS, session)
+    assert status == 1
+    assert len(lines) == 4
+    assert all("\n" not in line and ": provider_error " in line for line in lines)
+    assert '"message": "Invalid API key"' in lines[0]
