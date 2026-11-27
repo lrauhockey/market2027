@@ -1,0 +1,41 @@
+# Model slots: which provider and model each slot calls. Changing a model is an
+# edit to this file only; a swap during the season is a logged change (PLAN rule 6).
+#
+# Model ids and prices checked 2026-11-27 against:
+#   https://docs.claude.com/en/docs/about-claude/models/overview
+#   https://platform.openai.com/docs/models/gpt-6.2-sol
+#   https://openrouter.ai/api/v1/models
+#
+# Prices are USD per million tokens, as decimal strings. Leave both out for a
+# model without known prices (its cost is then not counted). A slot may have a
+# [slots.<name>.backup] table with the same fields; it must use the same provider
+# (and, on OpenRouter, the same model vendor). No backups are configured.
+
+# Shared by every slot, so the contest models are treated alike.
+timeout_seconds = 120
+max_output_tokens = 4096
+
+[slots.claude]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+input_usd_per_mtok = "2.00"
+output_usd_per_mtok = "10.00"
+
+[slots.openai]
+provider = "openai"
+model = "gpt-6.2-sol"
+input_usd_per_mtok = "2.00"
+output_usd_per_mtok = "10.00"
+
+[slots.nemotron]
+provider = "openrouter"
+model = "nvidia/nemotron-3-ultra-550b-a55b"
+input_usd_per_mtok = "0.50"
+output_usd_per_mtok = "2.20"
+
+# Picks for trailing stop, wheel and congress (D7).
+[slots.picker]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+input_usd_per_mtok = "2.00"
+output_usd_per_mtok = "10.00"
