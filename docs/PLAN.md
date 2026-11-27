@@ -117,8 +117,8 @@ worker.py                  scheduler process; the only writer of trades
 config.py                  all environment settings
 config/season.toml         dates, cash, slippage, competitors
 config/models.toml         model slots -> provider and model
-engine/                    ledger, fills, calendar, valuation, metrics, runner
-marketdata/                price, option and universe providers
+engine/                    ledger, fills, valuation, metrics, runner
+marketdata/                price, option and universe providers, calendar
 llm/                       provider calls, usage logging
 strategies/<name>/         one folder per strategy; decides orders only
 blueprints/leaderboard/    routes.py + service.py
