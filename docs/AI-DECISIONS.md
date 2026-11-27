@@ -91,8 +91,9 @@ schedule (fairness rule 3). A slot never falls back to another company's model.
 - **Limits** (constants at the top of `strategies/ai_crypto/__init__.py`, used
   by both the prompt and the validation): largest position 40%
   (`LARGEST_POSITION`), minimum cash 2% (`MIN_CASH`), stop 15% below average
-  cost (`STOP`). Slippage is the season's `slippage_bps.crypto` (25), read from
-  `config/season.toml`, the value the ledger uses.
+  cost (`STOP`). Slippage is `context.account.slippage_bps("crypto")`: the
+  `slippage_bps.crypto` of the season the runner and ledger were given (25 in
+  `config/season.toml`), so the prompt and the cash check use what fills use.
 - **`decide` run**: reads cash, positions, the quotes of every symbol (one
   `latest_quotes` call) and daily bars from 14 days before to the decision date
   (UTC dates, one `daily_bars` call); fills the prompt; calls

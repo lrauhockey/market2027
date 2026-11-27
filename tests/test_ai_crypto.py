@@ -10,6 +10,7 @@ import pytest
 import requests
 
 import worker
+from engine import decisions
 from engine.ledger import Ledger
 from engine.schedule import slots
 from llm.client import LLMClient
@@ -487,11 +488,11 @@ def test_prompt_is_byte_identical_for_identical_inputs():
     quotes = {s: Quote(s, "crypto", Decimal(p), None, None, at, "fake") for s, p in PRICES.items()}
     positions = [{"symbol": "ETH/USD", "asset_class": "crypto", "quantity": Decimal("1.5"),
                   "cost_basis": Decimal("3000.00"), "average_cost": Decimal(2000)}]
-    args = (at, Decimal("100000.00"), Decimal("97000.00"), positions, quotes, {})
+    args = (at, Decimal("100000.00"), Decimal("97000.00"), positions, quotes, {}, 25)
     assert strategy.prompt(*args) == AICrypto(O, "openai").prompt(*args)
     with pytest.raises(TypeError, match="float"):
         strategy.prompt(at, Decimal("100000.00"), Decimal("97000.00"), positions, quotes,
-                        {"BTC/USD": [Bar(at.date(), 1.5, Decimal(1), Decimal(1), Decimal(1), Decimal(1))]})
+                        {"BTC/USD": [Bar(at.date(), 1.5, Decimal(1), Decimal(1), Decimal(1), Decimal(1))]}, 25)
 
 
 # ---- LLM failures ----
@@ -617,3 +618,38 @@ def test_dry_run_records_orders_and_rejections_and_changes_nothing(tmp_path):
     assert dump(db, LEDGER_TABLES) == before
     assert runner.runs(C)[0]["dry_run"] == 1 and runner.runs(C)[0]["slot_at"] is None
     assert llm.calls[0].run_id == result.run_id
+
+
+def test_slippage_comes_from_the_runners_season(tmp_path):
+    season = dataclasses.replace(SEASON, slippage_bps={"stock": 5, "crypto": 500})
+    db = make_db(tmp_path, season)
+    clock = FakeClock(SATURDAY_NOON + ONE_MINUTE)
+    first = [buy("BTC/USD", "38000.00"), buy("ETH/USD", "38000.00"), buy("SOL/USD", "22000.00")]
+    llm = FakeLLM({"trades": first})
+    runner = make_runner(db, [AICrypto(C, "claude")], clock, FreshQuotes(clock, PRICES), season, lambda: llm)
+    run_at(runner, clock, C, "decide", SATURDAY_NOON)
+    led = Ledger(db, season, MarketCalendar(), clock)
+    try:
+        cash, positions, fills = led.cash(C), led.positions(C), led.fills(C)
+    finally:
+        led.close()
+    assert fills[0]["price"] == Decimal("40000.00") * Decimal("1.05")  # the ledger used 500 bps
+    btc = next(p for p in positions if p["symbol"] == "BTC/USD")["quantity"]
+    quotes = {s: Quote(s, "crypto", Decimal(p), None, None, clock(), "fake") for s, p in PRICES.items()}
+    value = decisions.portfolio_value(cash, positions, quotes, "crypto")
+    proceeds = (btc * Decimal("40000.00") * Decimal("0.95")).quantize(Decimal("0.01"), rounding="ROUND_DOWN")
+    usd = (cash + proceeds - Decimal("0.02") * value).quantize(Decimal("0.01"), rounding="ROUND_DOWN") + Decimal("0.01")
+    trades = [buy("XRP/USD", str(usd)), sell("BTC/USD", str(btc))]
+
+    def check(bps):
+        return decisions.decide(trades, asset_class="crypto", symbols=list(PRICES), cash=cash, positions=positions,
+                                quotes=quotes, slippage_bps=bps, max_position=Decimal("0.40"),
+                                min_cash=Decimal("0.02")).rejections
+
+    assert check(25) == ()  # affordable if the strategy assumed the default 25 bps
+    llm.replies = [{"trades": trades}]
+    result = run_at(runner, clock, C, "decide", SATURDAY_NOON + timedelta(hours=4))
+    assert [(r["seq"], r["reason"]) for r in result.rejections] == [(0, "cash_floor")]
+    assert [(o["side"], o["symbol"]) for o in result.orders] == [("sell", "BTC/USD")]
+    assert "500 basis points (5%)" in llm.calls[-1].prompt
+    assert "25 basis points" not in llm.calls[-1].prompt

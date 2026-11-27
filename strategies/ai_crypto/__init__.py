@@ -12,13 +12,11 @@ from pathlib import Path
 
 from engine import decisions
 from engine.schedule import every_day
-from engine.season import load_season
 from engine.strategy import Order, Strategy
 from marketdata.calendar import NEW_YORK
 from marketdata.universe import load_universe
 
 HERE = Path(__file__).resolve().parent
-SEASON_FILE = HERE.parent.parent / "config" / "season.toml"
 ASSET_CLASS = "crypto"
 LARGEST_POSITION = Decimal("0.40")  # of portfolio value
 MIN_CASH = Decimal("0.02")  # of portfolio value
@@ -67,8 +65,6 @@ class AICrypto(Strategy):
         self.slot = slot
         self.schedules = (every_day("decide", DECIDE_MINUTES), every_day("stops", STOP_MINUTES))
         self.symbols = tuple(load_universe("crypto"))
-        # The ledger's slippage for crypto (config/season-dev.toml uses the same value).
-        self.slippage_bps = load_season(SEASON_FILE).slippage_bps[ASSET_CLASS]
         self.system_template = (HERE / "system.txt").read_text()
         self.prompt_template = (HERE / "prompt.txt").read_text()
 
@@ -85,27 +81,28 @@ class AICrypto(Strategy):
         account = context.account
         cash = account.cash()
         positions = account.positions()
+        slippage_bps = account.slippage_bps(ASSET_CLASS)  # the ledger's season, so the prompt and checks match fills
         symbols = list(self.symbols)
         quotes = context.market_data.latest_quotes(symbols, ASSET_CLASS)
         at = context.slot_at if context.slot_at is not None else context.clock()
         day = at.astimezone(UTC).date()
         bars = context.market_data.daily_bars(symbols, ASSET_CLASS, day - timedelta(days=HISTORY_DAYS), day)
         system = fill(self.system_template, {})
-        prompt = self.prompt(at, account.starting_cash(), cash, positions, quotes, bars)
+        prompt = self.prompt(at, account.starting_cash(), cash, positions, quotes, bars, slippage_bps)
         result = context.llm.complete_json(
             self.slot, system, prompt, decisions.validate_reply,
             competitor_id=context.competitor_id, run_id=context.run_id,
         )
         decision = decisions.decide(
             result.data["trades"], asset_class=ASSET_CLASS, symbols=self.symbols, cash=cash,
-            positions=positions, quotes=quotes, slippage_bps=self.slippage_bps,
+            positions=positions, quotes=quotes, slippage_bps=slippage_bps,
             max_position=LARGEST_POSITION, min_cash=MIN_CASH,
         )
         for seq, item, reason in decision.rejections:
             context.reject(seq, item, reason)
         return list(decision.orders)
 
-    def prompt(self, at, starting_cash, cash, positions, quotes, bars):
+    def prompt(self, at, starting_cash, cash, positions, quotes, bars, slippage_bps):
         """The filled prompt: identical inputs give identical text."""
         value = decisions.portfolio_value(cash, positions, quotes, ASSET_CLASS)
         holdings = []
@@ -143,8 +140,8 @@ class AICrypto(Strategy):
             "max_position": _percent(LARGEST_POSITION),
             "min_cash": _percent(MIN_CASH),
             "stop": _percent(STOP),
-            "slippage_bps": _number(self.slippage_bps),
-            "slippage_percent": _percent(Decimal(self.slippage_bps) / 10000),
+            "slippage_bps": _number(slippage_bps),
+            "slippage_percent": _percent(Decimal(slippage_bps) / 10000),
             "stop_minutes": _number(STOP_MINUTES),
             "decide_hours": _number(DECIDE_MINUTES // 60),
         })

@@ -71,6 +71,10 @@ class Account:
     def fills(self):
         return self._ledger.fills(self._competitor_id)
 
+    def slippage_bps(self, asset_class):
+        """The slippage the ledger fills this asset class with, in basis points."""
+        return self._ledger.season.slippage_bps[asset_class]
+
 
 def _encode(value):
     if value is None or isinstance(value, (bool, int, str)):
