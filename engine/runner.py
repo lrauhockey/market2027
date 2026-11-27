@@ -10,7 +10,6 @@ for the whole run.
 import fcntl
 import logging
 import os
-import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,6 +27,8 @@ logger = logging.getLogger("runner")
 LATE_LIMIT = timedelta(minutes=15)
 ERROR_LIMIT = 500  # characters
 INTERRUPTED_ERROR = "interrupted: the process running it stopped before the run ended"
+# Only the slot's own unique key counts as "already recorded"; any other integrity error raises.
+ON_SLOT_CONFLICT = " ON CONFLICT (competitor_id, schedule, slot_at) DO NOTHING"
 
 SCHEMA = (
     """
@@ -81,7 +82,10 @@ def error_text(exc):
         message = str(exc)
     except Exception:  # noqa: BLE001 - a broken __str__ must not hide the error
         message = "(message could not be shown)"
-    return " ".join(f"{type(exc).__name__}: {message}".split())[:ERROR_LIMIT]
+    text = f"{type(exc).__name__}: {message}"
+    # Lone surrogates (e.g. from a parsed model reply) cannot be stored or printed: escape them.
+    text = text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return " ".join(text.split())[:ERROR_LIMIT]
 
 
 def _utc(at):
@@ -137,6 +141,12 @@ class Runner:
         self.clock = clock
         self.lock_dir = Path(f"{db_path}.locks")
         with closing(connect(db_path)) as conn:
+            known = {row[0] for row in conn.execute("SELECT id FROM competitors")}
+            for competitor_id in registry.implemented():
+                if competitor_id not in known:
+                    raise ValueError(
+                        f"database {db_path} has no competitor {competitor_id!r}; check --db and --season"
+                    )
             for sql in SCHEMA:
                 conn.execute(sql)
 
@@ -162,10 +172,12 @@ class Runner:
             raise TypeError(f"slot_at must be a datetime, not {type(slot_at).__name__}")
         if slot_at.tzinfo is None or slot_at.utcoffset() is None:
             raise ValueError("slot_at must be a timezone-aware datetime")
+        # Compare in UTC: same-zone New York datetimes compare by wall time around the fall back.
+        slot_at = slot_at.astimezone(UTC)
         if slot_at not in slots(schedule, self.market_data.calendar, slot_at,
                                 slot_at + timedelta(microseconds=1)):
             raise ValueError(f"{slot_at.isoformat()} is not a slot of schedule {schedule_name!r}")
-        now = self._now()
+        now = self._now().astimezone(UTC)
         if slot_at > now:
             raise ValueError(f"slot {slot_at.isoformat()} is in the future")
         key = _utc(slot_at)
@@ -178,27 +190,26 @@ class Runner:
             if row is not None:
                 return RunResult(None, "already_done")
             if now - slot_at >= LATE_LIMIT:
-                try:
-                    run_id = conn.execute(
-                        "INSERT INTO runs (competitor_id, schedule, slot_at, trigger, dry_run, status,"
-                        " created_at) VALUES (?, ?, ?, 'schedule', 0, 'missed', ?)",
-                        (competitor_id, schedule_name, key, _utc(now)),
-                    ).lastrowid
-                except sqlite3.IntegrityError:
+                cursor = conn.execute(
+                    "INSERT INTO runs (competitor_id, schedule, slot_at, trigger, dry_run, status,"
+                    " created_at) VALUES (?, ?, ?, 'schedule', 0, 'missed', ?)" + ON_SLOT_CONFLICT,
+                    (competitor_id, schedule_name, key, _utc(now)),
+                )
+                if cursor.rowcount == 0:
                     return RunResult(None, "already_done")
-                return RunResult(run_id, "missed")
+                return RunResult(cursor.lastrowid, "missed")
 
         lock = self._lock(competitor_id)
         if lock is None:
             return RunResult(None, "busy")
         try:
             run_id = self._start(competitor_id, schedule_name, key, "schedule", False)
-        except sqlite3.IntegrityError:
-            os.close(lock)
-            return RunResult(None, "already_done")
         except BaseException:
             os.close(lock)
             raise
+        if run_id is None:  # a racing process recorded this slot first
+            os.close(lock)
+            return RunResult(None, "already_done")
         return self._execute(strategy, schedule_name, slot_at, False, run_id, lock)
 
     def run_now(self, competitor_id, schedule_name=None, dry_run=False) -> RunResult:
@@ -235,7 +246,10 @@ class Runner:
         return fd
 
     def _start(self, competitor_id, schedule_name, slot_key, trigger, dry_run):
-        """With the lock held: mark rows left running as interrupted, then insert ours."""
+        """With the lock held: mark rows left running as interrupted, then insert ours.
+
+        Returns the new run id, or None when the slot is already recorded.
+        """
         now = _utc(self._now())
         with closing(connect(self.db_path)) as conn, ledger._transaction(conn):
             conn.execute(
@@ -243,16 +257,17 @@ class Runner:
                 " WHERE competitor_id = ? AND status = 'running'",
                 (now, INTERRUPTED_ERROR, competitor_id),
             )
-            return conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO runs (competitor_id, schedule, slot_at, trigger, dry_run, status,"
-                " started_at, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)",
+                " started_at, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)" + ON_SLOT_CONFLICT,
                 (competitor_id, schedule_name, slot_key, trigger, int(dry_run), now, now),
-            ).lastrowid
+            )
+            return cursor.lastrowid if cursor.rowcount else None
 
     def _execute(self, strategy, schedule_name, slot_at, dry_run, run_id, lock):
-        status, error, count = "interrupted", INTERRUPTED_ERROR, 0
+        status, error = "interrupted", INTERRUPTED_ERROR
         try:
-            status, error, count = self._run_strategy(strategy, schedule_name, slot_at, dry_run, run_id)
+            status, error = self._run_strategy(strategy, schedule_name, slot_at, dry_run, run_id)
         except Exception as exc:
             logger.exception("run %s of %s failed outside the strategy", run_id, strategy.id)
             status, error = "error", error_text(exc)
@@ -260,16 +275,16 @@ class Runner:
             try:
                 with closing(connect(self.db_path)) as conn:
                     conn.execute(
-                        "UPDATE runs SET status = ?, ended_at = ?, order_count = ?, error = ?"
-                        " WHERE id = ?",
-                        (status, _utc(self._now()), count, error, run_id),
+                        "UPDATE runs SET status = ?, ended_at = ?, error = ?, order_count ="
+                        " (SELECT COUNT(*) FROM run_orders WHERE run_id = runs.id) WHERE id = ?",
+                        (status, _utc(self._now()), error, run_id),
                     )
             finally:
                 os.close(lock)
         return RunResult(run_id, status, tuple(self.run_orders(run_id)), error)
 
     def _run_strategy(self, strategy, schedule_name, slot_at, dry_run, run_id):
-        """Returns (status, error, order_count)."""
+        """Returns (status, error)."""
         competitor_id = strategy.id
         led = Ledger(self.db_path, self.season, self.market_data.calendar, self.clock)
         try:
@@ -284,13 +299,13 @@ class Runner:
                     orders = validate_orders(strategy.run(context))
                 except Exception as exc:
                     logger.exception("run %s of %s: strategy error", run_id, competitor_id)
-                    return "error", error_text(exc), 0
+                    return "error", error_text(exc)
                 with ledger._transaction(conn):
                     if not dry_run:
                         state.write()
                     self._record_orders(conn, run_id, orders, "dry_run" if dry_run else "not_submitted")
                 if dry_run:
-                    return "ok", None, len(orders)
+                    return "ok", None
                 return self._submit(conn, led, competitor_id, run_id, orders)
         finally:
             led.close()
@@ -321,13 +336,13 @@ class Runner:
                 logger.exception("run %s of %s: order %s failed", run_id, competitor_id, seq)
                 conn.execute("UPDATE run_orders SET status = 'error' WHERE run_id = ? AND seq = ?",
                              (run_id, seq))
-                return "error", error_text(exc), len(orders)
+                return "error", error_text(exc)
             conn.execute(
                 "UPDATE run_orders SET status = ?, reject_reason = ?, ledger_order_id = ?"
                 " WHERE run_id = ? AND seq = ?",
                 (result.status, result.reject_reason, result.order_id, run_id, seq),
             )
-        return "ok", None, len(orders)
+        return "ok", None
 
     # ---- reads ----
 

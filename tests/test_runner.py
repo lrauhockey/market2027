@@ -167,6 +167,7 @@ def test_submit_raising_marks_row_and_run_error(db, clock):
     assert result.error.startswith("ValueError: XYZ is already held as crypto")
     assert [o["status"] for o in result.orders] == ["error", "not_submitted"]
     assert result.orders[0]["ledger_order_id"] is None
+    assert make_runner(db, [s], clock).runs(A)[0]["order_count"] == 2
 
 
 def test_rejection_does_not_make_run_error(db, clock):
@@ -648,3 +649,71 @@ def test_runner_tables_keep_user_version(db, clock):
     assert rows(db, "PRAGMA user_version") == [(1,)]
     names = {r[0] for r in rows(db, "SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"runs", "run_orders", "strategy_state"} <= names
+
+
+# ---- round 1 review fixes ----
+
+def test_runner_rejects_database_without_the_competitor(tmp_path, clock):
+    db = make_db(tmp_path)  # made from season.toml: no example-spy
+    with pytest.raises(ValueError, match="has no competitor 'example-spy'; check --db and --season"):
+        Runner(db, DEV_SEASON, build_registry(DEV_SEASON), FreshQuotes(clock), clock)
+    names = {r[0] for r in rows(db, "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "runs" not in names
+
+
+@pytest.mark.parametrize("late", [timedelta(minutes=1), timedelta(minutes=20)])
+def test_integrity_error_other_than_the_slot_key_raises(tmp_path, late):
+    db = make_db(tmp_path)
+    slot = datetime(2027, 1, 4, 9, 35, tzinfo=NEW_YORK)
+    clock = FakeClock(slot + late)
+    runner = make_runner(db, [], clock)
+    runner.registry = build_registry(DEV_SEASON)  # competitor not in the database
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        runner.run_slot("example-spy", "open", slot)
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        runner.run_now("example-spy")
+    assert runner.runs() == []
+
+
+def test_lone_surrogate_in_error_is_stored_escaped(db, clock):
+    def fail(ctx):
+        raise RuntimeError("bad reply \ud800 end")
+
+    runner = make_runner(db, [FakeStrategy(A, action=fail)], clock)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "error"
+    assert result.error == "RuntimeError: bad reply \\ud800 end"
+    [run] = runner.runs(A)
+    assert run["status"] == "error" and run["ended_at"] is not None
+    assert run["error"] == result.error
+    assert error_text(ValueError("\udfff" * 600)).encode("utf-8")
+
+
+FALL_BACK_FIRST = datetime(2027, 11, 7, 1, 30, tzinfo=NEW_YORK)  # 05:30Z, first 01:30
+
+
+def test_repeated_hour_new_york_slot_is_the_utc_slot(db):
+    s = FakeStrategy(A, schedules=(every_day("c", 30),))
+    clock = FakeClock(datetime(2027, 11, 7, 5, 35, tzinfo=UTC))
+    runner = make_runner(db, [s], clock)
+    assert runner.run_slot(A, "c", FALL_BACK_FIRST).status == "ok"
+    assert runner.runs(A)[0]["slot_at"] == "2027-11-07T05:30:00+00:00"
+    assert runner.run_slot(A, "c", datetime(2027, 11, 7, 5, 30, tzinfo=UTC)).status == "already_done"
+    with pytest.raises(ValueError, match="not a slot"):
+        runner.run_slot(A, "c", FALL_BACK_FIRST.replace(fold=1))  # 06:30Z: second 01:30
+
+
+def test_lateness_is_measured_in_real_time_across_fall_back(db):
+    s = FakeStrategy(A, schedules=(every_day("c", 30),))
+    # Wall clock 01:35 (second occurrence) is 65 minutes after the first 01:30.
+    clock = FakeClock(datetime(2027, 11, 7, 1, 35, fold=1, tzinfo=NEW_YORK))
+    result = make_runner(db, [s], clock).run_slot(A, "c", FALL_BACK_FIRST)
+    assert result.status == "missed"
+    assert s.calls == []
+
+
+def test_past_slot_with_new_york_clock_is_not_future(db):
+    s = FakeStrategy(A, schedules=(every_day("c", 30),))
+    # 01:10 second occurrence (06:10Z) is after 01:30 first occurrence (05:30Z).
+    clock = FakeClock(datetime(2027, 11, 7, 1, 10, fold=1, tzinfo=NEW_YORK))
+    assert make_runner(db, [s], clock).run_slot(A, "c", FALL_BACK_FIRST).status == "missed"
