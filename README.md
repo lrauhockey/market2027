@@ -18,3 +18,4 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Lint: `venv/bin/ruff check .`
 - Check the interpreter: `venv/bin/python check_python.py`
 - Check market data with the real keys: `venv/bin/python scripts/check_data.py`
+- Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`

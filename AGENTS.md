@@ -31,6 +31,7 @@ dev server never starts the scheduler.
 - Lint (single file): `venv/bin/ruff check <file>`
 - Lint (whole repo): `venv/bin/ruff check .`
 - Type-check: none
+- Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`
 
 ## Safety
 - Never send an order to a broker. No code may call a trading or order endpoint;
@@ -48,6 +49,8 @@ dev server never starts the scheduler.
 - All environment variables are read in `config.py` (python-dotenv) and listed in
   `.env.example` with a comment. Required keys fail loudly at startup; optional
   ones degrade gracefully.
+- Model slots live in `config/models.toml`; changing a model is a TOML edit only,
+  never a code change.
 - LLM calls go only through `llm/`. Each logs model, input tokens, output tokens
   and latency. A failed call never crashes a run or a request.
 - UI follows `docs/design.md` strictly: dark theme, CSS variables in
