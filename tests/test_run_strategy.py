@@ -1,0 +1,152 @@
+import subprocess
+import sys
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from engine.registry import build_registry
+from engine.runner import Runner, RunResult
+from marketdata.calendar import NEW_YORK
+from scripts.run_strategy import main, parse_args, run_command
+from tests.runner_fakes import (
+    DEV_SEASON,
+    ROOT,
+    SEASON,
+    FakeClock,
+    FreshQuotes,
+    dump,
+    make_db,
+)
+
+ORDER = {"seq": 0, "side": "buy", "symbol": "SPY", "quantity": None, "notional_cents": 9800000,
+         "status": "filled", "reject_reason": None}
+
+
+class FakeRunner:
+    def __init__(self, result=None, error=None):
+        self.season = DEV_SEASON
+        self.db_path = "dev.db"
+        self.registry = build_registry(DEV_SEASON)
+        self.result = result
+        self.error = error
+        self.calls = []
+
+    def run_now(self, competitor_id, schedule_name=None, dry_run=False):
+        self.calls.append((competitor_id, schedule_name, dry_run))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def run(runner, *argv):
+    out = []
+    code = run_command(runner, parse_args(["--db", "x.db", *argv]), out.append)
+    return code, out
+
+
+def test_ok_run_prints_summary_and_orders():
+    runner = FakeRunner(RunResult(7, "ok", (ORDER,)))
+    code, out = run(runner, "example-spy", "--dry-run")
+    assert code == 0
+    assert out == ["run 7 example-spy open dry run ok 1 orders", "  0 buy SPY $98000.00 filled"]
+    assert runner.calls == [("example-spy", None, True)]
+
+
+def test_live_run_with_schedule_and_quantity():
+    order = {**ORDER, "quantity": Decimal(3), "notional_cents": None, "status": "rejected",
+             "reject_reason": "market_closed"}
+    code, out = run(FakeRunner(RunResult(8, "ok", (order,))), "example-spy", "--schedule", "open")
+    assert code == 0
+    assert out == ["run 8 example-spy open live ok 1 orders", "  0 buy SPY 3 rejected market_closed"]
+
+
+def test_busy_exits_1():
+    code, out = run(FakeRunner(RunResult(None, "busy")), "example-spy")
+    assert code == 1
+    assert out == ["example-spy is already running"]
+
+
+def test_error_exits_1_and_every_item_is_one_line():
+    error = "RuntimeError: a b c"
+    order = {**ORDER, "symbol": "S\nP\tY", "reject_reason": "why\r\nnot", "status": "error"}
+    code, out = run(FakeRunner(RunResult(9, "error", (order,), "RuntimeError: a\nb\r\n\tc")), "example-spy")
+    assert code == 1
+    assert out == ["run 9 example-spy open live error 1 orders", "  0 buy S P Y $98000.00 error why not",
+                   f"error: {error}"]
+    assert all("\n" not in line and "\r" not in line and "\t" not in line for line in out)
+
+
+@pytest.mark.parametrize("error", [
+    ValueError("unknown competitor 'nobody'"),
+    ValueError("competitor 'x' is not implemented yet"),
+    ValueError("strategy 'example-spy' has no schedule named 'x\nthere'"),
+])
+def test_bad_requests_exit_2(error):
+    code, out = run(FakeRunner(error=error), "nobody")
+    assert code == 2
+    [line] = out
+    assert line.startswith("error: ")
+    assert "\n" not in line
+
+
+def test_with_real_runner(tmp_path):
+    db = make_db(tmp_path, DEV_SEASON)
+    clock = FakeClock(datetime(2026, 11, 30, 9, 40, tzinfo=NEW_YORK))
+    runner = Runner(db, DEV_SEASON, build_registry(DEV_SEASON), FreshQuotes(clock), clock)
+    before = dump(db)
+    code, out = run(runner, "example-spy", "--dry-run")
+    assert code == 0
+    assert out == ["run 1 example-spy open dry run ok 1 orders", "  0 buy SPY $98000.00 dry_run"]
+    assert dump(db) == before
+    for argv in (["nobody"], ["example-spy", "--schedule", "nope"]):
+        assert run(runner, *argv)[0] == 2
+    assert len(runner.runs()) == 1
+
+
+def test_not_implemented_with_real_runner(tmp_path):
+    db = make_db(tmp_path)
+    clock = FakeClock(datetime(2027, 1, 4, 9, 40, tzinfo=NEW_YORK))
+    runner = Runner(db, SEASON, build_registry(SEASON), FreshQuotes(clock), clock)
+    code, out = run(runner, "oversold")
+    assert code == 2
+    assert "not implemented" in out[0]
+    assert runner.runs() == []
+
+
+def test_list():
+    code, out = run(FakeRunner(), "--list")
+    assert code == 0
+    assert out == ["season dev, database dev.db", "example-spy implemented"]
+
+
+def test_main_list_on_real_database(tmp_path):
+    db = make_db(tmp_path, DEV_SEASON)
+    out = []
+    code = main(["--list", "--db", str(db), "--season", str(ROOT / "config" / "season-dev.toml")], out.append)
+    assert code == 0
+    assert out == [f"season dev, database {db}", "example-spy implemented"]
+
+
+def test_main_missing_database(tmp_path):
+    out = []
+    path = tmp_path / "none.db"
+    assert main(["example-spy", "--db", str(path)], out.append) == 2
+    assert not path.exists()
+
+
+def test_needs_competitor_or_list():
+    with pytest.raises(SystemExit) as exc:
+        parse_args(["--db", "x.db"])
+    assert exc.value.code == 2
+
+
+def test_cli_list_missing_database_exits_2_without_creating():
+    path = "/nonexistent.db"
+    result = subprocess.run([sys.executable, "scripts/run_strategy.py", "--list", "--db", path],
+                            check=False, cwd=ROOT, env={"ALPACA_KEY1": "", "ALPACA_SECRET1": ""},
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 2
+    assert "no database" in result.stdout
+    assert not Path(path).exists()
