@@ -1,12 +1,17 @@
+import importlib.util
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 import requests
 
 from marketdata.alpaca import AlpacaProvider
 from marketdata.base import MarketDataError
+from marketdata.universe import load_universe
+
+ROOT = Path(__file__).resolve().parent.parent
 
 KEY = "test-key"
 SECRET = "test-secret"
@@ -70,16 +75,48 @@ def test_stock_quotes_parse_decimals_and_nanosecond_timestamps():
     assert call["timeout"]
 
 
-def test_crypto_quotes_use_crypto_snapshots():
+def test_crypto_quotes_are_the_bid_ask_midpoint_at_the_quote_time():
     provider, session = make(raw(
         '{"snapshots": {"BTC/USD": {"latestTrade": {"p": 95000.12345678, "t": "2027-01-04T15:00:00.5Z"},'
-        ' "latestQuote": {"bp": 95000.1, "ap": 95000.2}}}}'
+        ' "latestQuote": {"bp": 95000.1, "ap": 95000.25, "t": "2027-01-04T15:20:00.123456789Z"}},'
+        ' "ETH/USD": {"latestQuote": {"bp": 2000, "ap": 2001, "t": "2027-01-04T15:20:01Z"}}}}'
     ))
-    quote = provider.latest_quotes(["BTC/USD"], "crypto")["BTC/USD"]
-    assert quote.price == Decimal("95000.12345678")
-    assert quote.feed == "crypto-us"
+    quotes = provider.latest_quotes(["BTC/USD", "ETH/USD"], "crypto")
+    quote = quotes["BTC/USD"]
+    assert quote.price == Decimal("95000.175") and type(quote.price) is Decimal
+    assert (quote.bid, quote.ask) == (Decimal("95000.1"), Decimal("95000.25"))
+    assert quote.timestamp == datetime(2027, 1, 4, 15, 20, 0, 123456, tzinfo=UTC)
+    assert quote.asset_class == "crypto" and quote.feed == "crypto-us"
+    assert quotes["ETH/USD"].price == Decimal("2000.5")  # no last trade needed
     assert session.calls[0]["url"] == "https://data.alpaca.markets/v1beta3/crypto/us/snapshots"
-    assert session.calls[0]["params"] == {"symbols": "BTC/USD"}
+    assert session.calls[0]["params"] == {"symbols": "BTC/USD,ETH/USD"}
+
+
+@pytest.mark.parametrize("latest_quote", [
+    None,
+    {"ap": 2, "t": "2027-01-04T15:00:00Z"},
+    {"bp": 1, "t": "2027-01-04T15:00:00Z"},
+    {"bp": 0, "ap": 2, "t": "2027-01-04T15:00:00Z"},
+    {"bp": 1, "ap": -2, "t": "2027-01-04T15:00:00Z"},
+    {"bp": 2, "ap": 1, "t": "2027-01-04T15:00:00Z"},
+    {"bp": 1, "ap": 2},
+    {"bp": 1, "ap": 2, "t": "soon"},
+])
+def test_unusable_crypto_bid_ask_is_absent_not_the_last_trade(latest_quote):
+    snapshot = {"latestTrade": {"p": 1.5, "t": "2027-01-04T15:00:00Z"}}
+    if latest_quote is not None:
+        snapshot["latestQuote"] = latest_quote
+    provider, _ = make(lambda path, params: FakeResponse(body={"snapshots": {"BTC/USD": snapshot}}))
+    assert provider.latest_quotes(["BTC/USD"], "crypto") == {}
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e999999"])
+def test_non_finite_or_overflowing_crypto_bid_ask_is_absent(value):
+    provider, _ = make(raw(
+        '{"snapshots": {"BTC/USD": {"latestQuote": {"bp": 9e999999, "ap": ' + value
+        + ', "t": "2027-01-04T15:00:00Z"}}}}'
+    ))
+    assert provider.latest_quotes(["BTC/USD"], "crypto") == {}
 
 
 def test_missing_symbol_absent_while_others_returned():
@@ -221,3 +258,25 @@ def test_every_url_is_on_the_data_host():
     provider.daily_bars(["BTC/USD"], "crypto", date(2027, 1, 4), date(2027, 1, 8))
     assert len(session.calls) == 4
     assert all(call["url"].startswith("https://data.alpaca.markets/") for call in session.calls)
+
+
+def test_check_data_counts_crypto_staleness_from_the_bid_ask_time(monkeypatch, capsys):
+    spec = importlib.util.spec_from_file_location("check_data", ROOT / "scripts" / "check_data.py")
+    check_data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check_data)
+    monkeypatch.setattr(check_data, "UNIVERSES", (("crypto", "crypto"),))
+    now = datetime.now(UTC)
+    fresh, old = now.strftime("%Y-%m-%dT%H:%M:%SZ"), (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def handler(path, params):
+        symbols = params["symbols"].split(",")
+        body = {s: {"latestTrade": {"p": 1, "t": old}, "latestQuote": {"bp": 1, "ap": 2, "t": fresh}}
+                for s in symbols[1:]}
+        body[symbols[0]] = {"latestTrade": {"p": 1, "t": fresh}, "latestQuote": {"bp": 1, "ap": 2, "t": old}}
+        return FakeResponse(body={"snapshots": body})
+
+    provider, _ = make(handler)
+    check_data.check_universes(provider)
+    out = capsys.readouterr().out
+    assert f"{len(load_universe('crypto'))} of {len(load_universe('crypto'))} symbols" in out
+    assert "  stale now: 1\n" in out

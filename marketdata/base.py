@@ -17,10 +17,10 @@ class MarketDataError(Exception):
 class Quote:
     symbol: str
     asset_class: str
-    price: Decimal  # latest trade price
+    price: Decimal  # stock: latest trade price; crypto: bid/ask midpoint
     bid: Decimal | None
     ask: Decimal | None
-    timestamp: datetime  # UTC time of the latest trade
+    timestamp: datetime  # UTC time of that trade (stock) or bid/ask quote (crypto)
     feed: str
 
 

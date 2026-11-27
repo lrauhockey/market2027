@@ -66,6 +66,11 @@ class AlpacaProvider:
                 raise ValueError(f"unknown asset class {asset_class!r}")
             for symbol in batch:
                 snapshot = snapshots.get(symbol) or {}
+                if asset_class == "crypto":
+                    quote = _crypto_quote(symbol, snapshot.get("latestQuote") or {})
+                    if quote:
+                        result[symbol] = quote
+                    continue
                 trade = snapshot.get("latestTrade")
                 if not trade:
                     continue
@@ -120,6 +125,43 @@ class AlpacaProvider:
         for rows in result.values():
             rows.sort(key=lambda bar: bar.day)
         return result
+
+
+def _crypto_quote(symbol, quote):
+    """A crypto quote priced at the bid/ask midpoint, stamped with the bid/ask time.
+
+    Returns None when the bid or ask is missing, not a finite positive number or
+    crossed (bid above ask), or the time is missing or unreadable. The last trade
+    is never used: crypto-us trades are often minutes old while bid and ask are current.
+    """
+    bid, ask = _positive(quote.get("bp")), _positive(quote.get("ap"))
+    if bid is None or ask is None or bid > ask:
+        return None
+    try:
+        timestamp = _timestamp(quote["t"])
+        price = (bid + ask) / 2
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return None
+    return Quote(
+        symbol=symbol,
+        asset_class="crypto",
+        price=price,
+        bid=bid,
+        ask=ask,
+        timestamp=timestamp,
+        feed=CRYPTO_FEED,
+    )
+
+
+def _positive(value):
+    """value as a finite Decimal above zero, or None."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(value)
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    return number if number.is_finite() and number > 0 else None
 
 
 def _batches(symbols):

@@ -21,6 +21,9 @@ from engine.registry import build_registry
 from engine.runner import Runner
 from engine.schedule import slots
 from engine.season import load_season
+from llm.client import LLMClient
+from llm.models import load_models
+from llm.usage import UsageStore
 from marketdata.alpaca import AlpacaProvider
 from marketdata.base import MarketDataError
 from marketdata.cache import CachedProvider
@@ -30,6 +33,7 @@ logger = logging.getLogger("worker")
 
 TICK_SECONDS = 15
 DEFAULT_SEASON = ROOT / "config" / "season.toml"
+MODELS_FILE = ROOT / "config" / "models.toml"
 ONE_MICROSECOND = timedelta(microseconds=1)
 # What a bad --season file or --db file raises while the worker or command starts.
 SETUP_ERRORS = (OSError, ValueError, KeyError, TypeError, ArithmeticError, sqlite3.Error)
@@ -73,6 +77,49 @@ def build_market_data(clock, out=print):
     else:
         provider = AlpacaProvider(config.ALPACA_KEY1, config.ALPACA_SECRET1, config.ALPACA_FEED)
     return LockedProvider(CachedProvider(provider, now=clock))
+
+
+class RunLLM:
+    """One run's LLM client. close() closes its UsageStore (and the HTTP session it made)."""
+
+    def __init__(self, client, usage, owns_session):
+        self.client = client
+        self.usage = usage
+        self.owns_session = owns_session
+
+    def complete_json(self, *args, **kwargs):
+        return self.client.complete_json(*args, **kwargs)
+
+    def close(self):
+        try:
+            self.usage.close()
+        finally:
+            if self.owns_session:
+                self.client.session.close()
+
+
+def build_llm(db_path, clock, keys=None, session=None):
+    """The Runner's `llm` factory, shared by the worker and scripts/run_strategy.py.
+
+    Loads config/models.toml now, so a bad file fails at startup. Each call makes a
+    client with its own UsageStore (one sqlite connection per run and thread).
+    `keys` and `session` are for tests: by default keys come from config.py.
+    """
+    try:
+        models = load_models(MODELS_FILE)
+    except ValueError as exc:  # a TOML syntax error does not name the file
+        raise ValueError(f"{MODELS_FILE}: {exc}") from None
+
+    def factory():
+        usage = UsageStore(db_path, clock)
+        try:
+            client = LLMClient(models, keys=keys, usage=usage, clock=clock, session=session)
+        except BaseException:
+            usage.close()
+            raise
+        return RunLLM(client, usage, session is None)
+
+    return factory
 
 
 def one_line(text):
@@ -170,8 +217,9 @@ def main(argv=None):
     try:
         season = load_season(args.season)
         registry = build_registry(season)
+        llm = build_llm(args.db, clock)
         print_registry(season, args.db, registry, out)
-        runner = Runner(args.db, season, registry, build_market_data(clock, out), clock)
+        runner = Runner(args.db, season, registry, build_market_data(clock, out), clock, llm)
     except SETUP_ERRORS as exc:
         print(one_line(f"error: {exc}"), file=sys.stderr)
         return 2

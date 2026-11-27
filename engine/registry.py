@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from engine.schedule import Schedule
 from strategies import IMPLEMENTATIONS
 
-EXAMPLE_PREFIX = "example-"
-
 
 @dataclass(frozen=True)
 class Entry:
@@ -55,9 +53,9 @@ def build_registry(season, implementations=IMPLEMENTATIONS):
     strategies = {}
     for key, factory in implementations.items():
         if key not in ids:
-            if key.startswith(EXAMPLE_PREFIX):
-                continue  # examples exist only in seasons that list them (dev and tests)
-            raise ValueError(f"strategy {key!r} is not a competitor of season {season.name!r}")
+            # A season may list a subset: examples run only in dev and tests, and the dev
+            # season lists no contest competitor. tests/test_registry.py checks every key.
+            continue
         strategy = factory()
         _check_strategy(key, strategy)
         strategies[key] = strategy

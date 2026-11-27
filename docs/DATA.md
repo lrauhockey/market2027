@@ -7,9 +7,14 @@ host.
 ## Provider interface
 `marketdata/base.py` defines the `MarketDataProvider` protocol:
 
-- `latest_quotes(symbols, asset_class) -> {symbol: Quote}`: the latest trade
-  price (`Decimal`), bid and ask (`Decimal` or `None`), the UTC time of the
-  latest trade, and the feed.
+- `latest_quotes(symbols, asset_class) -> {symbol: Quote}`: a price
+  (`Decimal`), bid and ask (`Decimal` or `None`), the UTC time the price is
+  from, and the feed. For stocks the price is the latest trade and the time is
+  that trade's. For crypto the price is the midpoint of the latest bid and ask,
+  `(bid + ask) / 2`, and the time is that bid/ask quote's; the last trade is
+  not used. A crypto symbol whose bid or ask is missing, zero, negative, not a
+  finite number or crossed (bid above ask), or whose quote time is missing, has
+  no quote: it is absent from the result.
 - `daily_bars(symbols, asset_class, start, end) -> {symbol: [Bar]}`: daily OHLCV
   as `Decimal`, `start` to `end` inclusive, oldest first.
 - `calendar`: a `MarketCalendar`.
@@ -39,14 +44,15 @@ Found by `scripts/check_data.py` on 2026-11-27 with the owner's keys:
 - Crypto uses Alpaca's `crypto-us` venue. Its last trades are sparse: at
   18:32 UTC the latest trade ages were BTC 4 min, ETH and SOL 6 min, XRP 23 min
   and DOGE 87 min, while bid and ask were current. With a 5 minute limit most
-  crypto quotes read as stale; S05 should weigh this before relying on
-  `is_stale` for crypto.
+  last-trade prices read as stale, so crypto quotes are priced from the bid/ask
+  midpoint instead (S12 rework, see Provider interface).
 - Rate limit: no HTTP 429 was seen in the run (19 requests in a few seconds). Alpaca documents
   200 requests per minute for the free plan; this was not tested.
 
 ## Limits and policies
-- Staleness (`STALENESS_LIMITS`, measured from the latest trade): stocks
-  15 minutes, crypto 5 minutes. A quote is stale when it is older than the limit.
+- Staleness (`STALENESS_LIMITS`, measured from the quote's timestamp: the
+  latest trade for stocks, the latest bid/ask for crypto): stocks 15 minutes,
+  crypto 5 minutes. A quote is stale when it is older than the limit.
 - Batching: at most `BATCH_SIZE = 200` symbols per request; results are merged.
   The S&P 500 takes 3 requests, the small and mid cap list 10.
 - Bars use `adjustment=split` for stocks and follow `next_page_token` until it
@@ -98,6 +104,9 @@ feed `iex`, exit code 0.
 | crypto | 5 of 6 | BNB/USD | 4 | crypto-us |
 
 - Stock staleness is expected: the market had closed.
+- The crypto row was measured when crypto quotes used the last trade. With the
+  bid/ask midpoint now used, its "Stale at run time" count is from the older
+  rule; rerun the script for current numbers.
 - small_mid symbols with no data: CRDA, GEFB, GTXI, INH, LGFA, LGFB, MOGA,
   MSFUT, PDLI, WLLBW. They are left in the list (old or unusual tickers); a
   later universe refresh can remove them.
