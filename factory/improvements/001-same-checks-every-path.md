@@ -1,9 +1,9 @@
-status: proposed
+status: applied
 target: factory/lessons.md
 scope: kit
 measure: changes.code
 source: coach
-applied_after:
+applied_after: 004-model-config-llm
 
 ## Why
 Job 002-ledger-fills needed a second round only because of two round-1
