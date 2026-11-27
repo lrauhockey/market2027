@@ -1,13 +1,16 @@
 """When strategies run: New York wall times, aware of the market calendar and DST.
 
 A fixed-time slot exists only inside that day's session (open <= t < close).
+On an early-close day a time between the early close and the normal 16:00 close
+moves earlier by the same amount, so it stays as many minutes before the close
+(15:45 becomes 12:45 on a 13:00 close).
 A wall time that does not exist (spring forward) has no slot; one that occurs
 twice (fall back) has one slot, at its first occurrence (fold=0).
 """
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
-from marketdata.calendar import NEW_YORK
+from marketdata.calendar import CLOSE, NEW_YORK
 
 KINDS = ("market_days", "weekly", "monthly", "market_interval", "every_day")
 MINUTES_PER_DAY = 1440
@@ -126,10 +129,18 @@ def _day_slots(schedule, calendar, day):
         return []
     if schedule.kind == "monthly" and not _first_trading_day(calendar, day, day.replace(day=1)):
         return []
+    # In UTC: same-zone New York arithmetic is by wall time.
+    open_, close = open_.astimezone(UTC), close.astimezone(UTC)
+    normal_close = datetime.combine(day, CLOSE, tzinfo=NEW_YORK).astimezone(UTC)
     result = []
     for t in schedule.times:
         at = _wall(day, t)
-        if at is not None and open_ <= at < close:
+        if at is None:
+            continue
+        at = at.astimezone(UTC)
+        if close <= at < normal_close:  # early close: same minutes before the close
+            at = close - (normal_close - at)
+        if open_ <= at < close:
             result.append(at)
     return result
 

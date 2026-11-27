@@ -73,6 +73,15 @@ def test_runs_across_dst_change(tmp_path):
     assert statuses(runner) == [("2027-03-12T14:45:00+00:00", "ok"), ("2027-03-15T13:45:00+00:00", "ok")]
 
 
+def test_late_check_runs_before_an_early_close(tmp_path):
+    season = dataclasses.replace(SEASON, start=ny(2027, 11, 24, 9, 30))
+    s = FakeStrategy(A, schedules=(market_days("sell", time(15, 45)),))
+    runner, worker, clock = setup(tmp_path, [s], ny(2027, 11, 24, 9, 0), season)
+    tick_through(worker, clock, ny(2027, 11, 24, 9, 0), ny(2027, 11, 29, 17, 0))
+    assert statuses(runner) == [("2027-11-24T20:45:00+00:00", "ok"), ("2027-11-26T17:45:00+00:00", "ok"),
+                                ("2027-11-29T20:45:00+00:00", "ok")]
+
+
 def test_tick_just_before_fifteen_minutes_runs(tmp_path):
     s = FakeStrategy(A)
     runner, worker, _clock = setup(tmp_path, [s], ny(2027, 1, 4, 9, 59, 59))

@@ -81,7 +81,16 @@ def test_market_interval_and_early_close():
     assert len(early) == 7
     assert early[-1] == ny(2026, 11, 27, 12, 30)
     assert day_slots(s, 2027, 1, 9) == []
-    assert day_slots(market_days("x", time(15, 45)), 2026, 11, 27) == []
+
+
+def test_early_close_moves_late_fixed_times_before_the_close():
+    s = market_days("x", time(9, 45), time(12, 30), time(13, 0), time(15, 45), time(15, 59), time(16, 0))
+    for y, m, d in ((2026, 11, 27), (2026, 12, 24), (2027, 11, 26)):
+        assert day_slots(s, y, m, d) == [ny(y, m, d, 9, 45), ny(y, m, d, 10, 0), ny(y, m, d, 12, 30),
+                                         ny(y, m, d, 12, 45), ny(y, m, d, 12, 59)]
+    assert day_slots(market_days("x", time(15, 45)), 2027, 1, 4) == [ny(2027, 1, 4, 15, 45)]
+    # A moved time that lands on another listed time is one slot.
+    assert day_slots(market_days("x", time(10, 0), time(13, 0)), 2026, 11, 27) == [ny(2026, 11, 27, 10, 0)]
 
 
 def test_monthly_first_trading_day():
