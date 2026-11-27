@@ -25,7 +25,9 @@ the ledger sets the price (fairness rule 1). Give exactly one of `quantity` and
 - `clock`: returns the current aware datetime (the runner's injected clock);
 - `market_data`: the `MarketDataProvider` (quotes, bars, `calendar`);
 - `account`: read-only view of this competitor only: `cash()`,
-  `starting_cash()`, `positions()`, `orders()`, `fills()`;
+  `starting_cash()`, `positions()`, `orders()`, `fills()`, and
+  `slippage_bps(asset_class)` (the slippage the ledger fills with, from the
+  runner's season);
 - `state`: this competitor's state store: `get(key, default=None)`,
   `set(key, value)`, `delete(key)`. Keys are non-empty str. Values are `None`,
   bool, int, str, `Decimal` (round-trips exactly), and lists or str-keyed dicts
@@ -151,7 +153,8 @@ recorded `missed` and recent ones run. A slot refused as `busy` (a manual run
 holds the lock) stops that job, so the next tick retries from it. Each strategy
 has its own thread; a job that fails is logged and the others carry on. Market data is
 `CachedProvider(AlpacaProvider(...))` behind a lock; with empty Alpaca keys the
-worker warns and every quote is missing.
+worker warns and every quote is missing. Ctrl-C or SIGTERM waits for runs in
+progress and exits 0. The dev server never starts the worker.
 
 LLM client: `worker.build_llm(db_path, clock)` loads `config/models.toml` once,
 at startup (a missing or bad file is one `error:` line and exit 2), and returns
@@ -159,8 +162,7 @@ the runner's `llm` factory. Each run gets its own `LLMClient` with keys from
 `config.py` and its own `UsageStore` on the season database, so every attempt
 is stored in `llm_calls` with the run's id and no sqlite connection is shared
 between threads; closing the client closes that `UsageStore`. The worker and
-the command both use it (the command not for `--list`). Ctrl-C or SIGTERM waits for runs in
-progress and exits 0. The dev server never starts the worker.
+the command both use it (the command not for `--list`).
 
 ## Command
 ```bash

@@ -389,3 +389,4 @@ def test_main_bad_models_file_exits_2(tmp_path, monkeypatch, capsys):
         assert worker.main(["--db", str(db), "--season", str(ROOT / "config" / "season.toml")]) == 2
         err = capsys.readouterr().err.splitlines()
         assert len(err) == 1 and err[0].startswith("error: ")
+        assert str(path) in err[0]

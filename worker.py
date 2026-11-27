@@ -105,7 +105,10 @@ def build_llm(db_path, clock, keys=None, session=None):
     client with its own UsageStore (one sqlite connection per run and thread).
     `keys` and `session` are for tests: by default keys come from config.py.
     """
-    models = load_models(MODELS_FILE)
+    try:
+        models = load_models(MODELS_FILE)
+    except ValueError as exc:  # a TOML syntax error does not name the file
+        raise ValueError(f"{MODELS_FILE}: {exc}") from None
 
     def factory():
         usage = UsageStore(db_path, clock)
