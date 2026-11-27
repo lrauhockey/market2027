@@ -1,0 +1,152 @@
+# Strategy runner and scheduler
+
+Strategies decide orders; the engine fills them. `worker.py` runs every
+implemented strategy on its schedules, and `scripts/run_strategy.py` dry-runs
+one strategy once. Only the worker trades: manual runs are always dry runs (no
+manual trades). Every run is recorded in the season database.
+
+## Strategy interface
+A strategy (`engine/strategy.py`, base class `Strategy`) is any object with:
+
+- `id`: the competitor id from the season file;
+- `schedules`: a tuple of at least one `Schedule`, names unique;
+- `run(context)`: returns a list or tuple of `Order`.
+
+`Order(symbol, asset_class, side, quantity=None, notional=None)` has no
+competitor, order key or price: the runner sets the competitor and the key, and
+the ledger sets the price (fairness rule 1). Give exactly one of `quantity` and
+`notional` (dollars), as `Decimal` or `int`, never float.
+
+`run` gets a `RunContext` with:
+
+- `competitor_id`, `run_id` (pass it to `complete_json(..., run_id=...)`),
+  `schedule` (the schedule name), `slot_at` (aware datetime, `None` for a
+  manual run), `dry_run`;
+- `clock`: returns the current aware datetime (the runner's injected clock);
+- `market_data`: the `MarketDataProvider` (quotes, bars, `calendar`);
+- `account`: read-only view of this competitor only: `cash()`,
+  `starting_cash()`, `positions()`, `orders()`, `fills()`;
+- `state`: this competitor's state store: `get(key, default=None)`,
+  `set(key, value)`, `delete(key)`. Keys are non-empty str. Values are `None`,
+  bool, int, str, `Decimal` (round-trips exactly), and lists or str-keyed dicts
+  of these; anything else, a float included, raises `TypeError`. Writes are
+  buffered (`get` sees them) and saved only when `run` returns valid orders in a
+  real run.
+
+Register a strategy in `strategies/__init__.py`: `IMPLEMENTATIONS` maps the
+competitor id to a class or zero-argument factory. Each strategy lives in
+`strategies/<name>/`. Competitors with no entry are listed as not implemented.
+
+## Schedules
+`engine/schedule.py`. Times are New York wall times, given as naive
+`datetime.time` with zero seconds:
+
+| Constructor | Slots |
+| --- | --- |
+| `market_days(name, *times)` | every trading day at each time |
+| `weekly(name, at)` | first trading day of each ISO week (Monday, or the next trading day that week) |
+| `monthly(name, at)` | first trading day of each month |
+| `market_interval(name, minutes)` | each trading day at the open, then every `minutes` while before the close |
+| `every_day(name, minutes)` | every calendar day from local midnight, every `minutes` (must divide 1440) |
+
+Calendar rules: a fixed-time slot exists only inside that day's session,
+`open <= t < close`. On an early-close day (13:00), a time from the early close
+up to the normal 16:00 close moves earlier to stay the same number of minutes
+before the close: 15:45 runs at 12:45, 13:00 at 10:00. A moved time that lands
+on another time of the same schedule is one slot. `market_interval` slots are `open + k*minutes < close`. `every_day` ignores the
+market calendar. DST: a wall time that does not exist (spring forward) has no
+slot; one that occurs twice (fall back) runs once, at its first occurrence.
+`slots(schedule, calendar, start, end)` lists the slots in `[start, end)`.
+
+## Runs
+`engine/runner.py`, `Runner(db_path, season, registry, market_data, clock)`.
+
+- `run_slot(competitor_id, schedule, slot_at)`: the worker's call. Runs a
+  scheduled slot at most once. `slot_at` must be a real, past slot of that
+  schedule (`ValueError` otherwise, nothing recorded).
+- `run_now(competitor_id, schedule=None)`: the command's call. Always a dry
+  run: it places no order and changes no cash, positions or state. Manual runs
+  never consume a scheduled slot.
+
+Statuses: `running`, `ok`, `error`, `missed`, `interrupted`. A request that
+does not run returns `already_done` (the slot is already recorded) or `busy`
+(the strategy is running) and records nothing.
+
+**The 15-minute rule**: a slot 15 minutes late or more when `run_slot` is
+called is recorded `missed` and `run` is not called; less than 15 minutes late,
+it runs. Missed slots are never replayed (fairness rule 4).
+
+**The lock**: a strategy never runs twice at once, across threads and
+processes. The runner holds an exclusive `flock` on
+`<db_path>.locks/<competitor_id>.lock` for the whole run. When it takes the
+lock, rows of that competitor still `running` (left by a crashed process) become
+`interrupted`.
+
+**Errors**: any exception from `run` (an `LLMError` included), or an invalid
+result, makes the run `error`: nothing is submitted and state is not saved. The
+error is stored as `<ExceptionType>: <message>` on one line, at most 500
+characters, with unencodable characters escaped; the traceback goes to the
+`runner` logger. Order rejections (`missing_quote`, `market_closed`, ...) are
+normal outcomes and leave the run `ok`. If the ledger raises on an order, that
+order is `error`, the run is `error`, and later orders stay `not_submitted`.
+
+**Dry runs**: orders are validated as in a real run and recorded with status
+`dry_run`; nothing is submitted, no state is saved, and cash, positions and
+the ledger tables are unchanged.
+
+## Tables
+Created in the season database with `CREATE TABLE IF NOT EXISTS`; the ledger's
+`user_version` is unchanged.
+
+- `runs`: `id`, `competitor_id`, `schedule`, `slot_at` (UTC ISO, NULL for a
+  manual run), `trigger` (`schedule` or `manual`), `dry_run`, `status`,
+  `started_at`, `ended_at` (NULL for a missed slot), `order_count`, `error`,
+  `created_at`. Unique on `(competitor_id, schedule, slot_at)`.
+- `run_orders`: `run_id`, `seq`, `symbol`, `asset_class`, `side`, `quantity`,
+  `notional_cents`, `status` (`dry_run`, `not_submitted`, `filled`,
+  `rejected`, `error`), `reject_reason`, `ledger_order_id`.
+- `strategy_state`: `competitor_id`, `key`, `value` (JSON), `updated_at`.
+
+`Runner.runs(competitor_id=None, limit=None)` (newest first) and
+`Runner.run_orders(run_id)` read them.
+
+## Worker
+```bash
+venv/bin/python worker.py --db PATH [--season config/season.toml]
+```
+`--db` is required and must exist, and must hold every implemented competitor
+of `--season` (otherwise, or for a bad season file, one `error:` line and exit
+2). The worker prints the season, the database
+and each competitor as `implemented` or `not implemented`, then ticks about
+every 15 seconds. Each tick, for every implemented strategy not already
+running, it runs (via `run_slot`, in time order) every slot since the latest
+one recorded for that schedule, or since the season start. So overdue slots are
+recorded `missed` and recent ones run. A slot refused as `busy` (a manual run
+holds the lock) stops that job, so the next tick retries from it. Each strategy
+has its own thread; a job that fails is logged and the others carry on. Market data is
+`CachedProvider(AlpacaProvider(...))` behind a lock; with empty Alpaca keys the
+worker warns and every quote is missing. Ctrl-C or SIGTERM waits for runs in
+progress and exits 0. The dev server never starts the worker.
+
+## Command
+```bash
+venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]
+venv/bin/python scripts/run_strategy.py --list --db PATH [--season FILE]
+```
+Dry-runs one strategy once, now, and prints the run, its orders and any error.
+`--dry-run` is required: manual runs are dry runs only, for any season, and
+without it the command exits 2 and records nothing. Exit 0 for `ok`, 1 for
+`error` or `already running`, 2 for bad arguments, a missing or mismatched
+database, a bad season file, or an unknown, not implemented or unknown-schedule
+request.
+
+## Trying the example in dev
+`strategies/example_spy` (`example-spy`) buys SPY with 98% of cash at 09:35 on
+the first trading day, then holds. It is listed only in
+`config/season-dev.toml`, never in `config/season.toml`.
+
+```bash
+venv/bin/python -c "from engine.season import init_season, load_season; init_season('data/dev.db', load_season('config/season-dev.toml'))"
+venv/bin/python scripts/run_strategy.py example-spy --db data/dev.db --season config/season-dev.toml --dry-run
+venv/bin/python worker.py --db data/dev.db --season config/season-dev.toml
+```

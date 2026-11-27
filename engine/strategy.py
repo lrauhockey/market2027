@@ -1,0 +1,172 @@
+"""What a strategy is and what it sees when it runs.
+
+A strategy decides orders only. It gets a read-only view of its own account,
+market data, the clock and its own state store, and returns `Order`s. The
+runner sets the competitor and order key; the ledger sets the price.
+"""
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+STATE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS strategy_state (
+    competitor_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (competitor_id, key)
+)
+"""
+_DELETED = object()
+
+
+@dataclass(frozen=True)
+class Order:
+    symbol: str
+    asset_class: str  # "stock" or "crypto"
+    side: str  # "buy" or "sell"
+    quantity: Decimal | int | None = None
+    notional: Decimal | int | None = None  # dollars
+
+
+class Strategy:
+    """Base class for strategies.
+
+    `id`: the competitor id from the season file.
+    `schedules`: a tuple of at least one `Schedule`, names unique.
+    `run(context)`: returns a list or tuple of `Order`. Raising any exception
+    (including `llm.errors.LLMError`) makes the run an error; nothing is
+    submitted and state writes are dropped.
+    """
+
+    id: str
+    schedules: tuple
+
+    def run(self, context):
+        raise NotImplementedError
+
+
+class Account:
+    """Read-only view of one competitor's ledger account."""
+
+    def __init__(self, ledger, competitor_id):
+        self._ledger = ledger
+        self._competitor_id = competitor_id
+
+    def cash(self):
+        return self._ledger.cash(self._competitor_id)
+
+    def starting_cash(self):
+        return self._ledger.starting_cash(self._competitor_id)
+
+    def positions(self):
+        return self._ledger.positions(self._competitor_id)
+
+    def orders(self):
+        return self._ledger.orders(self._competitor_id)
+
+    def fills(self):
+        return self._ledger.fills(self._competitor_id)
+
+
+def _encode(value):
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, Decimal):
+        return {"decimal": str(value)}
+    if isinstance(value, list):
+        return [_encode(item) for item in value]
+    if isinstance(value, dict):
+        for key in value:
+            if not isinstance(key, str):
+                raise TypeError(f"state dict keys must be str, not {type(key).__name__}")
+        return {"dict": {key: _encode(item) for key, item in value.items()}}
+    if isinstance(value, float):
+        raise TypeError("state value is a float; use Decimal or int")
+    raise TypeError(f"state value of type {type(value).__name__} is not allowed")
+
+
+def _decode(value):
+    if isinstance(value, list):
+        return [_decode(item) for item in value]
+    if isinstance(value, dict):
+        if "decimal" in value:
+            return Decimal(value["decimal"])
+        return {key: _decode(item) for key, item in value["dict"].items()}
+    return value
+
+
+def _check_key(key):
+    if not isinstance(key, str):
+        raise TypeError(f"state key must be a str, not {type(key).__name__}")
+    if not key:
+        raise ValueError("state key must not be empty")
+
+
+class StateStore:
+    """One competitor's saved values. Writes are buffered until `write`.
+
+    Values: None, bool, int, str, Decimal, and lists or str-keyed dicts of these.
+    """
+
+    def __init__(self, conn, competitor_id, clock):
+        self._conn = conn
+        self._competitor_id = competitor_id
+        self._clock = clock
+        self._buffer = {}  # key -> JSON text, or _DELETED
+
+    def get(self, key, default=None):
+        _check_key(key)
+        if key in self._buffer:
+            text = self._buffer[key]
+        else:
+            row = self._conn.execute(
+                "SELECT value FROM strategy_state WHERE competitor_id = ? AND key = ?",
+                (self._competitor_id, key),
+            ).fetchone()
+            text = _DELETED if row is None else row[0]
+        if text is _DELETED:
+            return default
+        return _decode(json.loads(text))
+
+    def set(self, key, value):
+        _check_key(key)
+        self._buffer[key] = json.dumps(_encode(value))
+
+    def delete(self, key):
+        _check_key(key)
+        self._buffer[key] = _DELETED
+
+    def write(self):
+        """Write the buffered changes. The runner calls this inside its own transaction."""
+        now = self._clock().astimezone(UTC).isoformat()
+        for key, text in self._buffer.items():
+            if text is _DELETED:
+                self._conn.execute(
+                    "DELETE FROM strategy_state WHERE competitor_id = ? AND key = ?",
+                    (self._competitor_id, key),
+                )
+            else:
+                self._conn.execute(
+                    "INSERT INTO strategy_state (competitor_id, key, value, updated_at)"
+                    " VALUES (?, ?, ?, ?) ON CONFLICT (competitor_id, key)"
+                    " DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    (self._competitor_id, key, text, now),
+                )
+        self._buffer = {}
+
+
+@dataclass(frozen=True)
+class RunContext:
+    competitor_id: str
+    run_id: int
+    schedule: str
+    slot_at: datetime | None  # None for a manual run
+    dry_run: bool
+    clock: Callable[[], datetime]
+    market_data: Any  # a marketdata.base.MarketDataProvider
+    account: Account
+    state: StateStore
