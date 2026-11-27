@@ -1,0 +1,55 @@
+# AGENTS.md
+
+Every factory role reads this file.
+
+## Overview
+Market 2027: a personal Flask app where ten simulated trading strategies compete
+during 2027 against the S&P 500. **Read `docs/PLAN.md` before any work**: it
+holds the rules, decisions and layout. Work is defined by the user stories in
+`factory/stories/`, listed in order in `factory/backlog.md`.
+
+Until story S01 is merged there is no application code.
+
+## Fresh checkout setup
+```bash
+python3 -m venv venv
+if [ -f requirements.txt ]; then venv/bin/pip install -r requirements.txt; fi
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
+```
+Always use `venv/bin/python`.
+
+## Dev server
+`venv/bin/python app.py --port <port>` (default 5080, bound to 127.0.0.1). The
+dev server never starts the scheduler.
+
+## Validation
+- Tests: `venv/bin/python -m pytest`
+- Build: `venv/bin/python -c "from app import create_app; create_app()"`
+- Lint (single file): `venv/bin/ruff check <file>`
+- Type-check: none
+
+## Safety
+- Never send an order to a broker. No code may call a trading or order endpoint;
+  Alpaca is used for market data only.
+- Tests never use the network or real API keys: mock every external call.
+- Dev and test runs use a temporary or dev database, never a season database.
+- Never commit `.env`, `data/` or keys.
+- The old app at `/Volumes/Crucial X9/myfolder/lrau/dev_god/src` is read-only.
+
+## Conventions
+- Python, Flask, SQLite (files under `data/`).
+- One blueprint per feature: `routes.py` handles HTTP only, logic lives in
+  `service.py` with no Flask imports. APIs return
+  `{"success": bool, "data": ..., "error": "..."}`.
+- All environment variables are read in `config.py` (python-dotenv) and listed in
+  `.env.example` with a comment. Required keys fail loudly at startup; optional
+  ones degrade gracefully.
+- LLM calls go only through `llm/`. Each logs model, input tokens, output tokens
+  and latency. A failed call never crashes a run or a request.
+- UI follows `docs/design.md` strictly: dark theme, CSS variables in
+  `static/css/base.css`, monospace for numbers.
+- Money is stored and computed exactly (integer or `Decimal`), never float.
+- Times are stored in UTC and scheduled in America/New_York. Code takes an
+  injected clock so tests control time.
+- Tests cover the service and engine layers.
