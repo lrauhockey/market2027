@@ -22,3 +22,4 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Run the worker (scheduler): `venv/bin/python worker.py --db PATH [--season config/season.toml]`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
 - Try the example strategy in dev: see `docs/RUNNER.md`
+- How AI strategies' model replies become orders, and the AI crypto strategy: see `docs/AI-DECISIONS.md`

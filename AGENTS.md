@@ -9,6 +9,7 @@ holds the rules, decisions and layout. Work is defined by the user stories in
 `factory/stories/`, listed in order in `factory/backlog.md`.
 Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
 The strategy interface, schedules, runs and the worker are in `docs/RUNNER.md`.
+Read `docs/AI-DECISIONS.md` before touching AI strategies: reply format, validation, rejections.
 
 Layout: the contest engine (ledger, fills, runner, schedules) lives in `engine/`;
 each strategy lives in `strategies/<name>/` and is registered in

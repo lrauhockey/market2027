@@ -31,11 +31,23 @@ the ledger sets the price (fairness rule 1). Give exactly one of `quantity` and
   bool, int, str, `Decimal` (round-trips exactly), and lists or str-keyed dicts
   of these; anything else, a float included, raises `TypeError`. Writes are
   buffered (`get` sees them) and saved only when `run` returns valid orders in a
-  real run.
+  real run;
+- `llm`: the run's LLM client (an object with `complete_json(...)`, the
+  `llm.client.LLMClient` signature), or `None` when the runner has no `llm`;
+- `reject(seq, item, reason)`: records that item number `seq` (an int >= 0, its
+  index in the model's reply) of this run's decision was refused. `item` is
+  what the model sent for that entry (any JSON value); `reason` is a non-empty
+  str. Rejections are saved with the run's orders, in dry and real runs, and
+  only when `run` returns a valid result. AI strategies get their rejections
+  from `engine/decisions.py` (see `docs/AI-DECISIONS.md`).
 
 Register a strategy in `strategies/__init__.py`: `IMPLEMENTATIONS` maps the
 competitor id to a class or zero-argument factory. Each strategy lives in
 `strategies/<name>/`. Competitors with no entry are listed as not implemented.
+An entry whose id the season does not list is skipped (examples run only in
+seasons that list them; the dev season lists no contest competitor);
+`tests/test_registry.py` checks that every id is a competitor of
+`config/season.toml` or starts with `example-`.
 
 ## Schedules
 `engine/schedule.py`. Times are New York wall times, given as naive
@@ -59,7 +71,14 @@ slot; one that occurs twice (fall back) runs once, at its first occurrence.
 `slots(schedule, calendar, start, end)` lists the slots in `[start, end)`.
 
 ## Runs
-`engine/runner.py`, `Runner(db_path, season, registry, market_data, clock)`.
+`engine/runner.py`, `Runner(db_path, season, registry, market_data, clock, llm=None)`.
+
+`llm` is `None` or a zero-argument callable returning an LLM client. The runner
+calls it once per executed run (real or dry; not for a missed, busy or
+already-done slot), in the thread doing the run, and passes the client as
+`RunContext.llm`. When the client has a `close()` method the runner calls it
+when the run ends, whatever the outcome (a failing `close` is logged and
+leaves the run's status alone). A failing factory makes the run `error`.
 
 - `run_slot(competitor_id, schedule, slot_at)`: the worker's call. Runs a
   scheduled slot at most once. `slot_at` must be a real, past slot of that
@@ -105,10 +124,17 @@ Created in the season database with `CREATE TABLE IF NOT EXISTS`; the ledger's
 - `run_orders`: `run_id`, `seq`, `symbol`, `asset_class`, `side`, `quantity`,
   `notional_cents`, `status` (`dry_run`, `not_submitted`, `filled`,
   `rejected`, `error`), `reject_reason`, `ledger_order_id`.
+- `run_rejections`: `id`, `run_id`, `seq`, `item` (the refused item as compact
+  JSON text, `Decimal` written as its exact string), `reason`. Written in the
+  same transaction as the run's `run_orders`, in dry and real runs alike; a run
+  that raises or returns an invalid result writes none.
 - `strategy_state`: `competitor_id`, `key`, `value` (JSON), `updated_at`.
 
-`Runner.runs(competitor_id=None, limit=None)` (newest first) and
-`Runner.run_orders(run_id)` read them.
+`Runner.runs(competitor_id=None, limit=None)` (newest first),
+`Runner.run_orders(run_id)` and `Runner.run_rejections(run_id)` (by `seq`) read
+them. `run_slot` and `run_now` return a `RunResult(run_id, status, orders,
+error, rejections)`: `orders` and `rejections` are that run's rows as dicts, by
+`seq` (both empty for `missed`, `already_done` and `busy`).
 
 ## Worker
 ```bash
@@ -125,7 +151,15 @@ recorded `missed` and recent ones run. A slot refused as `busy` (a manual run
 holds the lock) stops that job, so the next tick retries from it. Each strategy
 has its own thread; a job that fails is logged and the others carry on. Market data is
 `CachedProvider(AlpacaProvider(...))` behind a lock; with empty Alpaca keys the
-worker warns and every quote is missing. Ctrl-C or SIGTERM waits for runs in
+worker warns and every quote is missing.
+
+LLM client: `worker.build_llm(db_path, clock)` loads `config/models.toml` once,
+at startup (a missing or bad file is one `error:` line and exit 2), and returns
+the runner's `llm` factory. Each run gets its own `LLMClient` with keys from
+`config.py` and its own `UsageStore` on the season database, so every attempt
+is stored in `llm_calls` with the run's id and no sqlite connection is shared
+between threads; closing the client closes that `UsageStore`. The worker and
+the command both use it (the command not for `--list`). Ctrl-C or SIGTERM waits for runs in
 progress and exits 0. The dev server never starts the worker.
 
 ## Command
@@ -133,7 +167,12 @@ progress and exits 0. The dev server never starts the worker.
 venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]
 venv/bin/python scripts/run_strategy.py --list --db PATH [--season FILE]
 ```
-Dry-runs one strategy once, now, and prints the run, its orders and any error.
+Dry-runs one strategy once, now, and prints the run, its orders, its
+rejections and any error. Each order is a line `  <seq> <side> <symbol>
+<amount> <status> [<reject reason>]`; each refused decision item follows the
+orders as `  rejected <seq> <reason> <item as compact JSON>`, one line each.
+An AI strategy's dry run calls its model (the tokens are stored in
+`llm_calls` with the dry run's id).
 `--dry-run` is required: manual runs are dry runs only, for any season, and
 without it the command exits 2 and records nothing. Exit 0 for `ok`, 1 for
 `error` or `already running`, 2 for bad arguments, a missing or mismatched
