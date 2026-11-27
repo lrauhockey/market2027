@@ -17,3 +17,4 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Run the tests: `venv/bin/python -m pytest`
 - Lint: `venv/bin/ruff check .`
 - Check the interpreter: `venv/bin/python check_python.py`
+- Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`
