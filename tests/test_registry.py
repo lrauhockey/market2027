@@ -6,17 +6,26 @@ import pytest
 from engine.registry import build_registry
 from engine.schedule import market_days
 from strategies import IMPLEMENTATIONS
+from strategies.ai_crypto import AICrypto
 from strategies.example_spy import BuyHoldSpy
 from tests.runner_fakes import DEV_SEASON, ROOT, SEASON, A, B, FakeStrategy
 
+CRYPTO = {"ai-claude-crypto": "claude", "ai-openai-crypto": "openai", "ai-nemotron-crypto": "nemotron"}
 
-def test_real_season_lists_all_ten_not_implemented():
+
+def test_real_season_lists_three_crypto_implemented_and_seven_not():
     registry = build_registry(SEASON)
     entries = registry.entries()
     assert [e.competitor_id for e in entries] == [c.id for c in SEASON.competitors]
     assert len(entries) == 10
-    assert not any(e.implemented for e in entries)
-    assert registry.implemented() == ()
+    assert registry.implemented() == tuple(CRYPTO)
+    assert [e.competitor_id for e in entries if not e.implemented] == [
+        "ai-claude-stocks", "ai-openai-stocks", "ai-nemotron-stocks", "trailing-stop", "wheel",
+        "congress", "oversold"]
+    for competitor_id, slot in CRYPTO.items():
+        strategy = registry.strategy(competitor_id)
+        assert isinstance(strategy, AICrypto)
+        assert (strategy.id, strategy.slot) == (competitor_id, slot)
     assert "example-spy" not in [e.competitor_id for e in entries]
     with pytest.raises(ValueError, match="unknown competitor"):
         registry.strategy("example-spy")
@@ -44,8 +53,15 @@ def test_dev_season_matches_real_season_settings():
     assert [(c.id, c.market) for c in DEV_SEASON.competitors] == [("example-spy", "stocks")]
 
 
-def test_implementations_hold_only_the_example():
-    assert IMPLEMENTATIONS == {"example-spy": BuyHoldSpy}
+def test_implementations_hold_the_example_and_three_crypto():
+    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO]
+    assert IMPLEMENTATIONS["example-spy"] is BuyHoldSpy
+
+
+def test_every_implementation_is_a_real_competitor_or_an_example():
+    # build_registry skips ids a season does not list, so a mistyped id is caught here.
+    ids = {c.id for c in SEASON.competitors}
+    assert all(key in ids or key.startswith("example-") for key in IMPLEMENTATIONS)
 
 
 def test_strategy_errors_are_distinct():
@@ -69,7 +85,6 @@ def test_class_or_factory():
 @pytest.mark.parametrize("impls", [
     {A: lambda: FakeStrategy(B)},
     {A: lambda: FakeStrategy(A, schedules=(market_days("d", time(9, 45)), market_days("d", time(10, 0))))},
-    {"nobody": lambda: FakeStrategy("nobody")},
 ])
 def test_bad_registrations_raise(impls):
     with pytest.raises(ValueError):
@@ -87,6 +102,11 @@ def test_strategy_needs_schedules():
     s.schedules = ("d",)
     with pytest.raises(TypeError):
         build_registry(SEASON, {A: lambda: s})
+
+
+def test_id_not_in_season_is_skipped():
+    registry = build_registry(SEASON, {"nobody": lambda: FakeStrategy("nobody"), A: lambda: FakeStrategy(A)})
+    assert registry.implemented() == (A,)
 
 
 def test_unknown_example_is_skipped():

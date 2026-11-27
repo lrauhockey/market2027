@@ -214,3 +214,36 @@ def test_main_bad_number_in_season_file_exits_2(tmp_path):
     assert main(["--list", "--db", str(db), "--season", str(bad)], out.append) == 2
     [line] = out
     assert line.startswith("error: ")
+
+
+def test_rejections_print_after_the_orders():
+    rejected = (
+        {"id": 1, "run_id": 9, "seq": 1, "item": '{"symbol":"BNB/USD","action":"buy","usd":"5.00"}',
+         "reason": "unknown_symbol"},
+        {"id": 2, "run_id": 9, "seq": 2, "item": '"new\\nline"', "reason": "invalid_item"},
+    )
+    order = {**ORDER, "symbol": "BTC/USD", "notional_cents": 100000, "status": "dry_run"}
+    runner = FakeRunner(RunResult(9, "ok", (order,), None, rejected))
+    runner.registry = build_registry(SEASON)
+    code, out = run(runner, "ai-claude-crypto", "--dry-run")
+    assert code == 0
+    assert out == [
+        "run 9 ai-claude-crypto decide dry run ok 1 orders",
+        "  0 buy BTC/USD $1000.00 dry_run",
+        '  rejected 1 unknown_symbol {"symbol":"BNB/USD","action":"buy","usd":"5.00"}',
+        '  rejected 2 invalid_item "new\\nline"',
+    ]
+
+
+def test_main_bad_models_file_exits_2(tmp_path, monkeypatch):
+    import worker
+
+    db = make_db(tmp_path)
+    for bad in (tmp_path / "none.toml", tmp_path / "junk.toml"):
+        (tmp_path / "junk.toml").write_text("junk = [")
+        monkeypatch.setattr(worker, "MODELS_FILE", bad)
+        out = []
+        assert main(["ai-claude-crypto", "--dry-run", "--db", str(db)], out.append) == 2
+        assert out[-1].startswith("error: ")
+        assert len([line for line in out if line.startswith("error")]) == 1
+    assert main(["--list", "--db", str(db)], out.append) == 0

@@ -1,0 +1,36 @@
+Decision time: {{decision_time}}
+
+## Account
+Starting cash: {{starting_cash}}
+Cash: {{cash}}
+Portfolio value: {{portfolio_value}} (cash plus holdings at current prices; a holding with no price counts at its cost)
+
+## Holdings
+{{holdings}}
+
+## Current prices (USD, latest trade)
+{{prices}}
+
+## Recent daily prices (UTC dates, oldest first)
+{{history}}
+
+## Rules
+- Trade only these symbols, spelled exactly: {{symbols}}.
+- Long only: buy, and sell what you hold. No leverage, margin or short selling.
+- Fractional units are allowed, up to 8 decimal places.
+- After a buy, no single holding may be worth more than {{max_position}}% of portfolio value.
+- Keep at least {{min_cash}}% of portfolio value in cash.
+- Every trade fills at the engine's current price with {{slippage_bps}} basis points ({{slippage_percent}}%) slippage against you. You do not set prices: any price, limit or stop you send is ignored.
+- A stop {{stop}}% below a holding's average cost is enforced automatically, checked every {{stop_minutes}} minutes: at or below it the whole holding is sold. You cannot change it.
+- Sells run before buys, and the cash check counts the estimated proceeds of your sells.
+- A trade that breaks a rule is rejected whole, never resized; your other trades still go ahead.
+- Holding cash is allowed. An empty "trades" list means hold and is a valid decision.
+- The next decision is in {{decide_hours}} hours.
+
+## Reply format
+Reply with one JSON object and nothing else:
+{"trades": [
+  {"symbol": "<symbol>", "action": "buy", "usd": "<dollars to spend>", "reason": "<why>"},
+  {"symbol": "<symbol>", "action": "sell", "quantity": "<units to sell>", "reason": "<why>"}
+], "commentary": "<your view of the market>"}
+"symbol" is one of {{symbols}}, spelled exactly. A buy gives "usd" (dollars, rounded down to cents); a sell gives "quantity" (units, rounded down to 8 decimal places). "commentary" is optional.
