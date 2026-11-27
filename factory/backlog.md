@@ -4,7 +4,7 @@
 with its job id. The plan is in `docs/PLAN.md`.
 
 ## M1: engine and leaderboard (by 2026-12-06)
-- [ ] S01 App skeleton (story: factory/stories/S01-skeleton.md)
+- [x] S01 App skeleton (story: factory/stories/S01-skeleton.md) → 001-app-skeleton
 - [ ] S02 Ledger and fills (story: factory/stories/S02-ledger.md; after: S01)
 - [ ] S03 Market data and calendar (story: factory/stories/S03-market-data.md; after: S01)
 - [ ] S04 Strategy runner and scheduler (story: factory/stories/S04-runner.md; after: S02, S03)
