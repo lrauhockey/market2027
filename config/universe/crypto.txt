@@ -1,0 +1,7 @@
+# Crypto pairs from docs/PLAN.md section 4, in Alpaca's pair form.
+# Written 2026-11-27. BNB/USD dropped: no Alpaca data in the scripts/check_data.py run of 2026-11-27 (see docs/DATA.md).
+BTC/USD
+ETH/USD
+SOL/USD
+XRP/USD
+DOGE/USD
