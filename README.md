@@ -1,1 +1,19 @@
 # market2027
+
+Market 2027 is a personal Flask app in which ten simulated trading strategies
+compete during 2027 against the S&P 500. See `docs/PLAN.md` for the rules and
+layout.
+
+## Setup
+```bash
+python3 -m venv venv
+if [ -f requirements.txt ]; then venv/bin/pip install -r requirements.txt; fi
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
+```
+
+## Commands
+- Run the dev server: `venv/bin/python app.py --port 5080`
+- Run the tests: `venv/bin/python -m pytest`
+- Lint: `venv/bin/ruff check .`
+- Check the interpreter: `venv/bin/python check_python.py`
