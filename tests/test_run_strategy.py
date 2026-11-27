@@ -37,8 +37,8 @@ class FakeRunner:
         self.error = error
         self.calls = []
 
-    def run_now(self, competitor_id, schedule_name=None, dry_run=False):
-        self.calls.append((competitor_id, schedule_name, dry_run))
+    def run_now(self, competitor_id, schedule_name=None):
+        self.calls.append((competitor_id, schedule_name))
         if self.error is not None:
             raise self.error
         return self.result
@@ -55,19 +55,35 @@ def test_ok_run_prints_summary_and_orders():
     code, out = run(runner, "example-spy", "--dry-run")
     assert code == 0
     assert out == ["run 7 example-spy open dry run ok 1 orders", "  0 buy SPY $98000.00 filled"]
-    assert runner.calls == [("example-spy", None, True)]
+    assert runner.calls == [("example-spy", None)]
 
 
-def test_live_run_with_schedule_and_quantity():
-    order = {**ORDER, "quantity": Decimal(3), "notional_cents": None, "status": "rejected",
-             "reject_reason": "market_closed"}
-    code, out = run(FakeRunner(RunResult(8, "ok", (order,))), "example-spy", "--schedule", "open")
+def test_run_with_schedule_and_quantity():
+    order = {**ORDER, "quantity": Decimal(3), "notional_cents": None, "status": "dry_run"}
+    runner = FakeRunner(RunResult(8, "ok", (order,)))
+    code, out = run(runner, "example-spy", "--dry-run", "--schedule", "open")
     assert code == 0
-    assert out == ["run 8 example-spy open live ok 1 orders", "  0 buy SPY 3 rejected market_closed"]
+    assert out == ["run 8 example-spy open dry run ok 1 orders", "  0 buy SPY 3 dry_run"]
+    assert runner.calls == [("example-spy", "open")]
+
+
+def test_run_without_dry_run_is_refused(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        parse_args(["--db", "x.db", "example-spy"])
+    assert exc.value.code == 2
+    assert "manual runs are dry runs only (no manual trades): add --dry-run" in capsys.readouterr().err
+    db = make_db(tmp_path, DEV_SEASON)
+    before = dump(db)
+    with pytest.raises(SystemExit) as exc:
+        main(["example-spy", "--db", str(db), "--season", str(ROOT / "config" / "season-dev.toml")])
+    assert exc.value.code == 2
+    assert dump(db) == before
+    names = {r[0] for r in sqlite3.connect(db).execute("SELECT name FROM sqlite_master")}
+    assert "runs" not in names
 
 
 def test_busy_exits_1():
-    code, out = run(FakeRunner(RunResult(None, "busy")), "example-spy")
+    code, out = run(FakeRunner(RunResult(None, "busy")), "example-spy", "--dry-run")
     assert code == 1
     assert out == ["example-spy is already running"]
 
@@ -75,9 +91,10 @@ def test_busy_exits_1():
 def test_error_exits_1_and_every_item_is_one_line():
     error = "RuntimeError: a b c"
     order = {**ORDER, "symbol": "S\nP\tY", "reject_reason": "why\r\nnot", "status": "error"}
-    code, out = run(FakeRunner(RunResult(9, "error", (order,), "RuntimeError: a\nb\r\n\tc")), "example-spy")
+    code, out = run(FakeRunner(RunResult(9, "error", (order,), "RuntimeError: a\nb\r\n\tc")), "example-spy",
+                    "--dry-run")
     assert code == 1
-    assert out == ["run 9 example-spy open live error 1 orders", "  0 buy S P Y $98000.00 error why not",
+    assert out == ["run 9 example-spy open dry run error 1 orders", "  0 buy S P Y $98000.00 error why not",
                    f"error: {error}"]
     assert all("\n" not in line and "\r" not in line and "\t" not in line for line in out)
 
@@ -88,7 +105,7 @@ def test_error_exits_1_and_every_item_is_one_line():
     ValueError("strategy 'example-spy' has no schedule named 'x\nthere'"),
 ])
 def test_bad_requests_exit_2(error):
-    code, out = run(FakeRunner(error=error), "nobody")
+    code, out = run(FakeRunner(error=error), "nobody", "--dry-run")
     assert code == 2
     [line] = out
     assert line.startswith("error: ")
@@ -104,7 +121,7 @@ def test_with_real_runner(tmp_path):
     assert code == 0
     assert out == ["run 1 example-spy open dry run ok 1 orders", "  0 buy SPY $98000.00 dry_run"]
     assert dump(db) == before
-    for argv in (["nobody"], ["example-spy", "--schedule", "nope"]):
+    for argv in (["nobody", "--dry-run"], ["example-spy", "--dry-run", "--schedule", "nope"]):
         assert run(runner, *argv)[0] == 2
     assert len(runner.runs()) == 1
 
@@ -113,7 +130,7 @@ def test_not_implemented_with_real_runner(tmp_path):
     db = make_db(tmp_path)
     clock = FakeClock(datetime(2027, 1, 4, 9, 40, tzinfo=NEW_YORK))
     runner = Runner(db, SEASON, build_registry(SEASON), FreshQuotes(clock), clock)
-    code, out = run(runner, "oversold")
+    code, out = run(runner, "oversold", "--dry-run")
     assert code == 2
     assert "not implemented" in out[0]
     assert runner.runs() == []
@@ -136,7 +153,7 @@ def test_main_list_on_real_database(tmp_path):
 def test_main_missing_database(tmp_path):
     out = []
     path = tmp_path / "none.db"
-    assert main(["example-spy", "--db", str(path)], out.append) == 2
+    assert main(["example-spy", "--dry-run", "--db", str(path)], out.append) == 2
     assert not path.exists()
 
 
@@ -181,7 +198,7 @@ def test_surrogate_error_prints(tmp_path):
 
     db = make_db(tmp_path)
     clock = FakeClock(datetime(2027, 1, 4, 9, 40, tzinfo=NEW_YORK))
-    code, out = run(make_runner(db, [FakeStrategy(A, action=fail)], clock), A)
+    code, out = run(make_runner(db, [FakeStrategy(A, action=fail)], clock), A, "--dry-run")
     assert code == 1
     assert out[-1] == "error: RuntimeError: bad \\ud800"
     for line in out:

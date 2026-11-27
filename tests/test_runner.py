@@ -30,6 +30,8 @@ from tests.runner_fakes import (
 )
 
 SLOT = datetime(2027, 1, 4, 9, 45, tzinfo=NEW_YORK)
+EARLIER = SLOT - timedelta(minutes=10)
+TWO_SLOTS = (market_days("d", time(9, 35), time(9, 45)),)
 BUY = Order("XYZ", "stock", "buy", quantity=10)
 
 
@@ -159,7 +161,7 @@ def test_submit_raising_marks_row_and_run_error(db, clock):
     seed = FakeStrategy(A, schedules=(every_day("c", 30),),
                         orders=[Order("XYZ", "crypto", "buy", quantity=1)])
     clock.now = datetime(2027, 1, 4, 9, 31, tzinfo=NEW_YORK)
-    make_runner(db, [seed], clock).run_now(A)
+    make_runner(db, [seed], clock).run_slot(A, "c", datetime(2027, 1, 4, 9, 30, tzinfo=NEW_YORK))
     s = FakeStrategy(A, orders=[Order("XYZ", "stock", "buy", quantity=1), BUY])
     clock.now = SLOT + timedelta(minutes=1)
     result = make_runner(db, [s], clock).run_slot(A, "d", SLOT)
@@ -264,13 +266,14 @@ BAD_RESULTS = [
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("bad", BAD_RESULTS)
 def test_invalid_orders_are_run_errors(db, clock, bad, dry_run):
+    # A scheduled run is real; a manual run is always a dry run.
     def act(ctx):
         ctx.state.set("seen", 1)
         return bad
 
     runner = make_runner(db, [FakeStrategy(A, action=act)], clock)
     before = dump(db)
-    result = runner.run_now(A, dry_run=dry_run)
+    result = runner.run_now(A) if dry_run else runner.run_slot(A, "d", SLOT)
     assert result.status == "error"
     assert result.orders == ()
     assert dump(db) == before
@@ -284,7 +287,7 @@ def test_valid_amounts_accepted(db, clock):
         Order("XYZ", "stock", "buy", notional=Decimal("100.10")),
         Order("BTC/USD", "crypto", "buy", quantity=Decimal("0.00000001")),
     ]
-    result = make_runner(db, [FakeStrategy(A, orders=orders)], clock).run_now(A, dry_run=True)
+    result = make_runner(db, [FakeStrategy(A, orders=orders)], clock).run_now(A)
     assert result.status == "ok"
     assert [o["status"] for o in result.orders] == ["dry_run"] * 3
     assert result.orders[1]["notional_cents"] == 10010
@@ -402,7 +405,7 @@ def test_busy_while_running_and_other_strategy_runs(db, clock):
 
         def from_thread():
             side["now"] = runner.run_now(A)
-            side["other_now"] = other.run_now(A, dry_run=True)
+            side["other_now"] = other.run_now(A)
             side["other_slot"] = other.run_slot(A, "e", SLOT - timedelta(minutes=5))
             side["b"] = other.run_slot(B, "d", SLOT)
 
@@ -486,12 +489,12 @@ def test_left_running_row_becomes_interrupted(db, clock):
 
 # ---- dry runs ----
 
-def test_example_dry_run_changes_nothing_then_live_run_fills(tmp_path):
+def test_example_dry_run_changes_nothing_then_scheduled_run_fills(tmp_path):
     db = make_db(tmp_path, DEV_SEASON)
     clock = FakeClock(datetime(2026, 11, 30, 9, 40, tzinfo=NEW_YORK))
     runner = Runner(db, DEV_SEASON, build_registry(DEV_SEASON), FreshQuotes(clock), clock)
     before = dump(db)
-    result = runner.run_now("example-spy", dry_run=True)
+    result = runner.run_now("example-spy")
     assert result.status == "ok"
     [order] = result.orders
     assert order["status"] == "dry_run" and order["symbol"] == "SPY"
@@ -499,7 +502,7 @@ def test_example_dry_run_changes_nothing_then_live_run_fills(tmp_path):
     assert dump(db) == before
     assert runner.runs()[0]["dry_run"] == 1
 
-    live = runner.run_now("example-spy")
+    live = runner.run_slot("example-spy", "open", datetime(2026, 11, 30, 9, 35, tzinfo=NEW_YORK))
     assert live.status == "ok"
     assert live.orders[0]["status"] == "filled"
     led = Ledger(db, DEV_SEASON, MarketCalendar(), clock)
@@ -516,10 +519,31 @@ def test_dry_run_state_is_discarded(db, clock):
         return []
 
     runner = make_runner(db, [FakeStrategy(A, action=act)], clock)
-    assert runner.run_now(A, dry_run=True).status == "ok"
-    assert rows(db, "SELECT * FROM strategy_state") == []
     assert runner.run_now(A).status == "ok"
+    assert rows(db, "SELECT * FROM strategy_state") == []
+    assert runner.run_slot(A, "d", SLOT).status == "ok"
     assert rows(db, "SELECT key, value FROM strategy_state") == [("k", '"v"')]
+
+
+def test_manual_run_is_always_a_dry_run(db, clock):
+    def act(ctx):
+        ctx.state.set("k", 1)
+        return [BUY]
+
+    s = FakeStrategy(A, action=act)
+    runner = make_runner(db, [s], clock)
+    before = dump(db)
+    result = runner.run_now(A)
+    assert result.status == "ok"
+    assert [o["status"] for o in result.orders] == ["dry_run"]
+    assert s.calls[0].dry_run is True
+    [run] = runner.runs(A)
+    assert run["trigger"] == "manual" and run["dry_run"] == 1
+    assert dump(db) == before
+    assert rows(db, "SELECT * FROM strategy_state") == []
+    with pytest.raises(TypeError):
+        runner.run_now(A, dry_run=False)
+    assert len(runner.runs()) == 1
 
 
 # ---- state store ----
@@ -535,9 +559,9 @@ def test_state_round_trips_across_runs(db, clock):
         ctx.state.set("d", Decimal("1.10"))
         return []
 
-    runner = make_runner(db, [FakeStrategy(A, action=act)], clock)
-    runner.run_now(A)
-    runner.run_now(A)
+    runner = make_runner(db, [FakeStrategy(A, schedules=TWO_SLOTS, action=act)], clock)
+    runner.run_slot(A, "d", EARLIER)
+    runner.run_slot(A, "d", SLOT)
     assert seen[0] == "missing"
     assert seen[1] == value
     assert isinstance(seen[1]["price"], Decimal) and str(seen[1]["price"]) == "1.10"
@@ -555,7 +579,7 @@ def test_state_rejects_other_types(db, clock, bad):
             errors.append(exc)
         return []
 
-    make_runner(db, [FakeStrategy(A, action=act)], clock).run_now(A)
+    make_runner(db, [FakeStrategy(A, action=act)], clock).run_slot(A, "d", SLOT)
     assert len(errors) == 1
     assert rows(db, "SELECT * FROM strategy_state") == []
 
@@ -590,8 +614,8 @@ def test_state_is_per_competitor(db, clock):
         return []
 
     runner = make_runner(db, [FakeStrategy(A, action=write), FakeStrategy(B, action=read)], clock)
-    runner.run_now(A)
-    runner.run_now(B)
+    runner.run_slot(A, "d", SLOT)
+    runner.run_slot(B, "d", SLOT)
     assert seen == {"k": None}
     assert rows(db, "SELECT competitor_id, key FROM strategy_state") == [(A, "k")]
 
@@ -608,9 +632,9 @@ def test_state_delete_and_buffered_reads(db, clock):
             seen.append(ctx.state.get("k", "gone"))
         return []
 
-    runner = make_runner(db, [FakeStrategy(A, action=act)], clock)
-    runner.run_now(A)
-    runner.run_now(A)
+    runner = make_runner(db, [FakeStrategy(A, schedules=TWO_SLOTS, action=act)], clock)
+    runner.run_slot(A, "d", EARLIER)
+    runner.run_slot(A, "d", SLOT)
     assert seen == [None, 1, "gone"]
     assert rows(db, "SELECT * FROM strategy_state") == []
 
@@ -620,7 +644,7 @@ def test_state_from_failed_run_is_not_saved(db, clock):
         ctx.state.set("k", 1)
         raise RuntimeError("fail")
 
-    make_runner(db, [FakeStrategy(A, action=act)], clock).run_now(A)
+    make_runner(db, [FakeStrategy(A, action=act)], clock).run_slot(A, "d", SLOT)
     assert rows(db, "SELECT * FROM strategy_state") == []
 
 

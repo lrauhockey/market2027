@@ -1,9 +1,11 @@
-"""Run one strategy once, now, outside its schedule.
+"""Dry-run one strategy once, now, outside its schedule.
 
 Run from the repo root:
-  venv/bin/python scripts/run_strategy.py COMPETITOR --db PATH [--season FILE] [--schedule NAME] [--dry-run]
+  venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]
   venv/bin/python scripts/run_strategy.py --list --db PATH [--season FILE]
-A dry run records the orders without filling them. Sends no order to a broker.
+Manual runs are dry runs only (no manual trades): they record the orders without
+filling them and change no cash, positions or state. Only the worker trades.
+Sends no order to a broker.
 """
 import argparse
 import sys
@@ -26,16 +28,19 @@ from worker import (
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(description="Run one strategy once, now.")
+    parser = argparse.ArgumentParser(description="Dry-run one strategy once, now.")
     parser.add_argument("competitor", nargs="?", help="competitor id")
     parser.add_argument("--db", required=True, help="season database (must exist)")
     parser.add_argument("--season", default=str(DEFAULT_SEASON), help="season file")
     parser.add_argument("--schedule", help="schedule name (default: the strategy's first)")
-    parser.add_argument("--dry-run", action="store_true", help="record the orders without filling them")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="record the orders without filling them (required: no manual trades)")
     parser.add_argument("--list", action="store_true", help="list the competitors and exit")
     args = parser.parse_args(argv)
     if not args.list and args.competitor is None:
         parser.error("give a competitor id, or --list")
+    if not args.list and not args.dry_run:
+        parser.error("manual runs are dry runs only (no manual trades): add --dry-run")
     return args
 
 
@@ -51,7 +56,7 @@ def run_command(runner, args, out):
         print_registry(runner.season, runner.db_path, runner.registry, out)
         return 0
     try:
-        result = runner.run_now(args.competitor, args.schedule, dry_run=args.dry_run)
+        result = runner.run_now(args.competitor, args.schedule)
     except ValueError as exc:
         out(one_line(f"error: {exc}"))
         return 2
@@ -59,8 +64,7 @@ def run_command(runner, args, out):
         out(one_line(f"{args.competitor} is already running"))
         return 1
     schedule = args.schedule or runner.registry.strategy(args.competitor).schedules[0].name
-    mode = "dry run" if args.dry_run else "live"
-    out(one_line(f"run {result.run_id} {args.competitor} {schedule} {mode} {result.status}"
+    out(one_line(f"run {result.run_id} {args.competitor} {schedule} dry run {result.status}"
                  f" {len(result.orders)} orders"))
     for row in result.orders:
         out("  " + one_line(f"{row['seq']} {row['side']} {row['symbol']} {_amount(row)}"

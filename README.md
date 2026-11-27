@@ -20,5 +20,5 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Check market data with the real keys: `venv/bin/python scripts/check_data.py`
 - Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`
 - Run the worker (scheduler): `venv/bin/python worker.py --db PATH [--season config/season.toml]`
-- Run one strategy once: `venv/bin/python scripts/run_strategy.py COMPETITOR --db PATH [--season FILE] [--schedule NAME] [--dry-run]`
+- Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
 - Try the example strategy in dev: see `docs/RUNNER.md`

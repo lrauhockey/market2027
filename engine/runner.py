@@ -212,8 +212,11 @@ class Runner:
             return RunResult(None, "already_done")
         return self._execute(strategy, schedule_name, slot_at, False, run_id, lock)
 
-    def run_now(self, competitor_id, schedule_name=None, dry_run=False) -> RunResult:
-        """Run a strategy once, outside its schedule. Never fills a scheduled slot."""
+    def run_now(self, competitor_id, schedule_name=None) -> RunResult:
+        """Dry-run a strategy once, outside its schedule. Never fills a scheduled slot.
+
+        Always a dry run: no manual run places an order or changes cash, positions or state.
+        """
         strategy = self.registry.strategy(competitor_id)
         if schedule_name is None:
             schedule_name = strategy.schedules[0].name
@@ -223,11 +226,11 @@ class Runner:
         if lock is None:
             return RunResult(None, "busy")
         try:
-            run_id = self._start(competitor_id, schedule_name, None, "manual", dry_run)
+            run_id = self._start(competitor_id, schedule_name, None, "manual", True)
         except BaseException:
             os.close(lock)
             raise
-        return self._execute(strategy, schedule_name, None, dry_run, run_id, lock)
+        return self._execute(strategy, schedule_name, None, True, run_id, lock)
 
     # ---- locking and run rows ----
 

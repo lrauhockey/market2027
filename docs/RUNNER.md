@@ -1,8 +1,9 @@
 # Strategy runner and scheduler
 
 Strategies decide orders; the engine fills them. `worker.py` runs every
-implemented strategy on its schedules, and `scripts/run_strategy.py` runs one
-strategy once. Every run is recorded in the season database.
+implemented strategy on its schedules, and `scripts/run_strategy.py` dry-runs
+one strategy once. Only the worker trades: manual runs are always dry runs (no
+manual trades). Every run is recorded in the season database.
 
 ## Strategy interface
 A strategy (`engine/strategy.py`, base class `Strategy`) is any object with:
@@ -49,8 +50,10 @@ competitor id to a class or zero-argument factory. Each strategy lives in
 | `every_day(name, minutes)` | every calendar day from local midnight, every `minutes` (must divide 1440) |
 
 Calendar rules: a fixed-time slot exists only inside that day's session,
-`open <= t < close`, so 15:45 does not exist on an early-close day.
-`market_interval` slots are `open + k*minutes < close`. `every_day` ignores the
+`open <= t < close`. On an early-close day (13:00), a time from the early close
+up to the normal 16:00 close moves earlier to stay the same number of minutes
+before the close: 15:45 runs at 12:45, 13:00 at 10:00. A moved time that lands
+on another time of the same schedule is one slot. `market_interval` slots are `open + k*minutes < close`. `every_day` ignores the
 market calendar. DST: a wall time that does not exist (spring forward) has no
 slot; one that occurs twice (fall back) runs once, at its first occurrence.
 `slots(schedule, calendar, start, end)` lists the slots in `[start, end)`.
@@ -61,8 +64,9 @@ slot; one that occurs twice (fall back) runs once, at its first occurrence.
 - `run_slot(competitor_id, schedule, slot_at)`: the worker's call. Runs a
   scheduled slot at most once. `slot_at` must be a real, past slot of that
   schedule (`ValueError` otherwise, nothing recorded).
-- `run_now(competitor_id, schedule=None, dry_run=False)`: the command's call.
-  Manual runs never consume a scheduled slot.
+- `run_now(competitor_id, schedule=None)`: the command's call. Always a dry
+  run: it places no order and changes no cash, positions or state. Manual runs
+  never consume a scheduled slot.
 
 Statuses: `running`, `ok`, `error`, `missed`, `interrupted`. A request that
 does not run returns `already_done` (the slot is already recorded) or `busy`
@@ -126,14 +130,15 @@ progress and exits 0. The dev server never starts the worker.
 
 ## Command
 ```bash
-venv/bin/python scripts/run_strategy.py COMPETITOR --db PATH [--season FILE] [--schedule NAME] [--dry-run]
+venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]
 venv/bin/python scripts/run_strategy.py --list --db PATH [--season FILE]
 ```
-Runs one strategy once, now, and prints the run, its orders and any error.
-Exit 0 for `ok`, 1 for `error` or `already running`, 2 for bad arguments, a
-missing or mismatched database, a bad season file, or an unknown, not
-implemented or unknown-schedule request.
-During the season use only `--dry-run` (no manual trades).
+Dry-runs one strategy once, now, and prints the run, its orders and any error.
+`--dry-run` is required: manual runs are dry runs only, for any season, and
+without it the command exits 2 and records nothing. Exit 0 for `ok`, 1 for
+`error` or `already running`, 2 for bad arguments, a missing or mismatched
+database, a bad season file, or an unknown, not implemented or unknown-schedule
+request.
 
 ## Trying the example in dev
 `strategies/example_spy` (`example-spy`) buys SPY with 98% of cash at 09:35 on
