@@ -332,6 +332,26 @@ def test_cost_is_exact_and_logged(tmp_path, store, caplog):
         assert part in message
 
 
+def raise_multi_line(data):
+    raise ValueError("line one\nline two")
+
+
+@pytest.mark.parametrize("failure, validate", [
+    (FakeResponse(401, None, '{\r\n\t"error": {\r\n\t\t"message": "bad key"\r\n\t}\r\n}'), accept),
+    ('{"ok": true}', raise_multi_line),
+])
+def test_log_record_with_multi_line_error_stays_on_one_line(tmp_path, store, caplog, failure, validate):
+    session = FakeSession(default=failure)
+    with caplog.at_level(logging.INFO, logger="llm"), pytest.raises(LLMError):
+        call(client(models(tmp_path), session, store), validate=validate)
+    records = [r for r in caplog.records if r.name == "llm"]
+    assert records
+    for record in records:
+        message = record.getMessage()
+        assert "\r" not in message and "\n" not in message
+        assert "outcome=" in message
+
+
 def test_unpriced_cost_is_null(tmp_path, store):
     result = call(client(models(tmp_path), FakeSession(), store))
     assert result.cost_usd is None

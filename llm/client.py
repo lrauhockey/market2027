@@ -192,7 +192,9 @@ class LLMClient:
             " input_tokens=%d output_tokens=%d latency_ms=%d cost_usd=%s outcome=%s error=%s",
             started_at.astimezone(UTC).isoformat(), slot, spec.provider, spec.model, used_backup,
             number, competitor_id, run_id, attempt.input_tokens, attempt.output_tokens,
-            attempt.latency_ms, attempt.cost_usd, attempt.outcome, error,
+            attempt.latency_ms, attempt.cost_usd, attempt.outcome,
+            # One record per line: outside text such as an error body may hold newlines.
+            " ".join(error.split()) if error else None,
         )
         if self.usage is not None:
             self.usage.record(
