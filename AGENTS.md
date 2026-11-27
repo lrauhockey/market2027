@@ -8,6 +8,9 @@ during 2027 against the S&P 500. **Read `docs/PLAN.md` before any work**: it
 holds the rules, decisions and layout. Work is defined by the user stories in
 `factory/stories/`, listed in order in `factory/backlog.md`.
 
+Layout: the contest engine (ledger, fills) lives in `engine/`; season dates, cash,
+slippage and competitors are in `config/season.toml`.
+
 ## Fresh checkout setup
 ```bash
 python3 -m venv venv
@@ -49,6 +52,8 @@ dev server never starts the scheduler.
 - UI follows `docs/design.md` strictly: dark theme, CSS variables in
   `static/css/base.css`, monospace for numbers.
 - Money is stored and computed exactly (integer or `Decimal`), never float.
+- Ledger money is stored as integer cents; quantities and prices as `Decimal`
+  text. Only `engine/ledger.py` changes cash or positions.
 - Times are stored in UTC and scheduled in America/New_York. Code takes an
   injected clock so tests control time.
 - Tests cover the service and engine layers.
