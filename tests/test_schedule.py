@@ -150,3 +150,14 @@ def test_schedule_is_frozen():
     s = market_days("d", time(9, 45))
     with pytest.raises(AttributeError):
         s.name = "other"
+
+
+def test_new_york_bounds_in_repeated_hour_compare_by_real_time():
+    s = every_day("c", 30)
+    start = datetime(2027, 11, 7, 1, 30, fold=1, tzinfo=NEW_YORK)  # 06:30Z
+    end = ny(2027, 11, 7, 2, 30)  # 07:30Z
+    assert slots(s, CAL, start, end) == [utc(2027, 11, 7, 7, 0)]
+    assert slots(s, CAL, start, end) == slots(s, CAL, start.astimezone(UTC), end.astimezone(UTC))
+    end = datetime(2027, 11, 7, 1, 0, fold=1, tzinfo=NEW_YORK)  # 06:00Z
+    expected = [utc(2027, 11, 7, 4, 0), utc(2027, 11, 7, 4, 30), utc(2027, 11, 7, 5, 0), utc(2027, 11, 7, 5, 30)]
+    assert slots(s, CAL, ny(2027, 11, 7), end) == expected

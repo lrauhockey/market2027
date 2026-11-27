@@ -139,6 +139,8 @@ def slots(schedule, calendar, start, end):
     for name, value in (("start", start), ("end", end)):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError(f"{name} must be a timezone-aware datetime")
+    # Compare in UTC: same-zone New York datetimes compare by wall time around the fall back.
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
     result = set()
     day = start.astimezone(NEW_YORK).date()
     last = end.astimezone(NEW_YORK).date()
