@@ -32,7 +32,7 @@ TICK_SECONDS = 15
 DEFAULT_SEASON = ROOT / "config" / "season.toml"
 ONE_MICROSECOND = timedelta(microseconds=1)
 # What a bad --season file or --db file raises while the worker or command starts.
-SETUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
+SETUP_ERRORS = (OSError, ValueError, KeyError, TypeError, ArithmeticError, sqlite3.Error)
 
 
 class LockedProvider:

@@ -81,10 +81,10 @@ lock, rows of that competitor still `running` (left by a crashed process) become
 **Errors**: any exception from `run` (an `LLMError` included), or an invalid
 result, makes the run `error`: nothing is submitted and state is not saved. The
 error is stored as `<ExceptionType>: <message>` on one line, at most 500
-characters, with unencodable characters escaped; the traceback goes to the `runner` logger. Order rejections
-(`missing_quote`, `market_closed`, ...) are normal outcomes and leave the run
-`ok`. If the ledger raises on an order, that order is `error`, the run is
-`error`, and later orders stay `not_submitted`.
+characters, with unencodable characters escaped; the traceback goes to the
+`runner` logger. Order rejections (`missing_quote`, `market_closed`, ...) are
+normal outcomes and leave the run `ok`. If the ledger raises on an order, that
+order is `error`, the run is `error`, and later orders stay `not_submitted`.
 
 **Dry runs**: orders are validated as in a real run and recorded with status
 `dry_run`; nothing is submitted, no state is saved, and cash, positions and

@@ -186,3 +186,14 @@ def test_surrogate_error_prints(tmp_path):
     assert out[-1] == "error: RuntimeError: bad \\ud800"
     for line in out:
         line.encode("utf-8")
+
+
+def test_main_bad_number_in_season_file_exits_2(tmp_path):
+    db = make_db(tmp_path)
+    text = (ROOT / "config" / "season-dev.toml").read_text()
+    bad = tmp_path / "bad.toml"
+    bad.write_text(text.replace('starting_cash = "100000.00"', 'starting_cash = "abc"'))
+    out = []
+    assert main(["--list", "--db", str(db), "--season", str(bad)], out.append) == 2
+    [line] = out
+    assert line.startswith("error: ")
