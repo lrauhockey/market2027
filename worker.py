@@ -1,0 +1,177 @@
+"""The scheduler process: runs every implemented strategy on its schedules.
+
+Run from the repo root: venv/bin/python worker.py --db PATH [--season config/season.toml]
+Importing this module starts nothing.
+"""
+import argparse
+import logging
+import signal
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+import config
+from engine.registry import build_registry
+from engine.runner import Runner
+from engine.schedule import slots
+from engine.season import load_season
+from marketdata.alpaca import AlpacaProvider
+from marketdata.base import MarketDataError
+from marketdata.cache import CachedProvider
+from marketdata.calendar import MarketCalendar
+
+logger = logging.getLogger("worker")
+
+TICK_SECONDS = 15
+DEFAULT_SEASON = ROOT / "config" / "season.toml"
+ONE_MICROSECOND = timedelta(microseconds=1)
+
+
+class LockedProvider:
+    """Serialises calls to a market data provider shared by several threads."""
+
+    def __init__(self, provider):
+        self.calendar = provider.calendar
+        self._provider = provider
+        self._lock = threading.Lock()
+
+    def latest_quotes(self, symbols, asset_class):
+        with self._lock:
+            return self._provider.latest_quotes(symbols, asset_class)
+
+    def daily_bars(self, symbols, asset_class, start, end):
+        with self._lock:
+            return self._provider.daily_bars(symbols, asset_class, start, end)
+
+
+class NoKeysProvider:
+    """Stands in for Alpaca when the keys are empty: every request fails."""
+
+    def __init__(self):
+        self.calendar = MarketCalendar()
+
+    def latest_quotes(self, symbols, asset_class):
+        raise MarketDataError("Alpaca keys missing: set ALPACA_KEY1 and ALPACA_SECRET1 in .env")
+
+    def daily_bars(self, symbols, asset_class, start, end):
+        raise MarketDataError("Alpaca keys missing: set ALPACA_KEY1 and ALPACA_SECRET1 in .env")
+
+
+def build_market_data(clock, out=print):
+    """The market data setup shared by the worker and scripts/run_strategy.py."""
+    if not config.ALPACA_KEY1 or not config.ALPACA_SECRET1:
+        out("warning: ALPACA_KEY1 and ALPACA_SECRET1 are not set in .env: every quote will be missing")
+        provider = NoKeysProvider()
+    else:
+        provider = AlpacaProvider(config.ALPACA_KEY1, config.ALPACA_SECRET1, config.ALPACA_FEED)
+    return LockedProvider(CachedProvider(provider, now=clock))
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+def print_registry(season, db_path, registry, out=print):
+    out(one_line(f"season {season.name}, database {db_path}"))
+    for entry in registry.entries():
+        out(one_line(f"{entry.competitor_id} {'implemented' if entry.implemented else 'not implemented'}"))
+
+
+class Worker:
+    def __init__(self, runner, registry, season, clock, executor=None):
+        self.runner = runner
+        self.registry = registry
+        self.season = season
+        self.clock = clock
+        self._ids = registry.implemented()
+        self.executor = executor or ThreadPoolExecutor(max_workers=max(1, len(self._ids)))
+        self._jobs = {}  # competitor id -> Future of its job in flight
+
+    def _now(self):
+        now = self.clock()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("clock returned a naive datetime")
+        return now
+
+    def due_slots(self, competitor_id, now):
+        """(slot_at, schedule name) for every slot not yet recorded, in time then schedule order."""
+        strategy = self.registry.strategy(competitor_id)
+        calendar = self.runner.market_data.calendar
+        due = []
+        for index, schedule in enumerate(strategy.schedules):
+            start = self.season.start
+            last = self.runner.last_slot_at(competitor_id, schedule.name)
+            if last is not None:
+                start = max(start, last + ONE_MICROSECOND)
+            end = min(self.season.end, now + ONE_MICROSECOND)
+            if start < end:
+                due.extend((s, index, schedule.name) for s in slots(schedule, calendar, start, end))
+        due.sort()
+        return [(s, name) for s, _, name in due]
+
+    def tick(self):
+        """Submit one job per idle strategy that has due slots."""
+        now = self._now()
+        for competitor_id in self._ids:
+            job = self._jobs.get(competitor_id)
+            if job is not None and not job.done():
+                continue
+            due = self.due_slots(competitor_id, now)
+            if due:
+                self._jobs[competitor_id] = self.executor.submit(self._run_due, competitor_id, due)
+
+    def _run_due(self, competitor_id, due):
+        try:
+            for slot_at, schedule_name in due:
+                result = self.runner.run_slot(competitor_id, schedule_name, slot_at)
+                line = f"{competitor_id} {schedule_name} {slot_at.isoformat()} {result.status}"
+                if result.error:
+                    line += f" {result.error}"
+                logger.info("%s", one_line(line))
+        except Exception:
+            logger.exception("job for %s failed", competitor_id)
+
+    def shutdown(self):
+        """Wait for the runs in progress."""
+        self.executor.shutdown(wait=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run every implemented strategy on its schedules.")
+    parser.add_argument("--db", required=True, help="season database (must exist)")
+    parser.add_argument("--season", default=str(DEFAULT_SEASON), help="season file")
+    args = parser.parse_args(argv)
+    if not Path(args.db).is_file():
+        print(one_line(f"error: no database at {args.db}"), file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    season = load_season(args.season)
+    registry = build_registry(season)
+    print_registry(season, args.db, registry)
+
+    def clock():
+        return datetime.now(UTC)
+
+    runner = Runner(args.db, season, registry, build_market_data(clock), clock)
+    worker = Worker(runner, registry, season, clock)
+    stop = threading.Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, lambda *_: stop.set())
+    while not stop.is_set():
+        try:
+            worker.tick()
+        except Exception:
+            logger.exception("tick failed")
+        stop.wait(TICK_SECONDS)
+    print("stopping: waiting for runs in progress")
+    worker.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
