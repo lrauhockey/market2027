@@ -127,7 +127,11 @@ two checks. Spring forward (2027-03-14) loses no real time. The 4-hour
 decisions keep all six slots on both days. Adding the two checks would need a
 UTC-interval schedule kind (a separate story).
 
-**Stale crypto quotes**: Alpaca crypto last trades are often older than the
-300-second `stale_quote_seconds` (`docs/DATA.md`), so some orders and stop sells
-may be rejected `stale_quote`. They are recorded, all three competitors are
-treated alike, and a stop is retried 30 minutes later.
+**Crypto prices**: a crypto quote is the midpoint of Alpaca's latest bid and
+ask, stamped with the time of that bid/ask quote, not the last trade, which is
+often minutes old on `crypto-us` (`docs/DATA.md`). The prompt, the decision
+checks, the fills (with the season's slippage) and the stop check all read
+this one `latest_quotes` price. A symbol whose bid or ask is missing, not
+positive or crossed has no quote. The 300-second `stale_quote_seconds` still
+applies; an order or stop sell that meets an old bid/ask is rejected
+`stale_quote` and recorded, and a stop is retried 30 minutes later.
