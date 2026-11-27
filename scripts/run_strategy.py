@@ -21,6 +21,7 @@ from engine.season import load_season
 from worker import (
     DEFAULT_SEASON,
     SETUP_ERRORS,
+    build_llm,
     build_market_data,
     one_line,
     print_registry,
@@ -69,6 +70,8 @@ def run_command(runner, args, out):
     for row in result.orders:
         out("  " + one_line(f"{row['seq']} {row['side']} {row['symbol']} {_amount(row)}"
                             f" {row['status']} {row['reject_reason'] or ''}"))
+    for row in result.rejections:
+        out("  " + one_line(f"rejected {row['seq']} {row['reason']} {row['item']}"))
     if result.error:
         out(one_line(f"error: {result.error}"))
     return 0 if result.status == "ok" else 1
@@ -87,7 +90,8 @@ def main(argv=None, out=print):
         season = load_season(args.season)
         registry = build_registry(season)
         market_data = build_market_data(clock, out) if not args.list else None
-        runner = Runner(args.db, season, registry, market_data, clock)
+        llm = build_llm(args.db, clock) if not args.list else None
+        runner = Runner(args.db, season, registry, market_data, clock, llm)
     except SETUP_ERRORS as exc:
         out(one_line(f"error: {exc}"))
         return 2

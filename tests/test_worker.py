@@ -376,3 +376,16 @@ def test_cli_bad_season_file_or_db_exits_2(tmp_path):
     result = _cli("--db", str(junk), "--season", "config/season-dev.toml")
     assert result.returncode == 2
     assert "Traceback" not in result.stderr
+
+
+def test_main_bad_models_file_exits_2(tmp_path, monkeypatch, capsys):
+    import worker
+
+    db = make_db(tmp_path)
+    junk = tmp_path / "junk.toml"
+    junk.write_text("[slots.claude]\nprovider = 5\n")
+    for path in (tmp_path / "none.toml", junk):
+        monkeypatch.setattr(worker, "MODELS_FILE", path)
+        assert worker.main(["--db", str(db), "--season", str(ROOT / "config" / "season.toml")]) == 2
+        err = capsys.readouterr().err.splitlines()
+        assert len(err) == 1 and err[0].startswith("error: ")
