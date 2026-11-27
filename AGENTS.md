@@ -8,8 +8,6 @@ during 2027 against the S&P 500. **Read `docs/PLAN.md` before any work**: it
 holds the rules, decisions and layout. Work is defined by the user stories in
 `factory/stories/`, listed in order in `factory/backlog.md`.
 
-Until story S01 is merged there is no application code.
-
 ## Fresh checkout setup
 ```bash
 python3 -m venv venv
@@ -27,6 +25,7 @@ dev server never starts the scheduler.
 - Tests: `venv/bin/python -m pytest`
 - Build: `venv/bin/python -c "from app import create_app; create_app()"`
 - Lint (single file): `venv/bin/ruff check <file>`
+- Lint (whole repo): `venv/bin/ruff check .`
 - Type-check: none
 
 ## Safety
