@@ -134,6 +134,7 @@ returns order requests. Only the engine changes cash or positions.
 | --- | --- | --- |
 | M1 Engine and leaderboard | S01-S06 | 2026-12-06 |
 | M2 All competitors | S07-S15 | 2026-12-20 |
+| Test run | S17 | from late November until the 2027-01-01 reset |
 | M3 Dry run | S16 | 2026-12-21 to 12-31 |
 | Season | | 2027-01-04 |
 

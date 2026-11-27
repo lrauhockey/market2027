@@ -7,7 +7,7 @@ As the engine I need current and historical prices from one source so that fills
 
 ## Requirements
 1. Provider interface: latest quote with timestamp, daily bars, and market calendar, for stocks and crypto.
-2. Alpaca implementation using market data and calendar reads only. Keys from `config.py`.
+2. Alpaca implementation using market data and calendar reads only. Keys from `config.py`, using the names already in the owner's `.env`: `ALPACA_KEY1` and `ALPACA_SECRET1`. Do not use `ALPACA_ENDPOINT` (a trading endpoint).
 3. A fake provider for tests and offline development.
 4. Caching, batching for about 500 symbols, rate-limit retry, and a staleness limit per asset class.
 5. US market hours, holidays and early closes for 2026 and 2027.
