@@ -8,7 +8,7 @@ Portfolio value: {{portfolio_value}} (cash plus holdings at current prices; a ho
 ## Holdings
 {{holdings}}
 
-## Current prices (USD, latest trade)
+## Current prices (USD, midpoint of the latest bid and ask)
 {{prices}}
 
 ## Recent daily prices (UTC dates, oldest first)

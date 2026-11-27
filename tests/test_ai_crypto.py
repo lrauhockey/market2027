@@ -17,6 +17,7 @@ from llm.client import LLMClient
 from llm.errors import LLMTimeoutError
 from llm.models import load_models
 from llm.usage import UsageStore
+from marketdata.alpaca import AlpacaProvider
 from marketdata.base import Bar, Quote
 from marketdata.calendar import NEW_YORK, MarketCalendar
 from strategies import ai_crypto
@@ -653,3 +654,130 @@ def test_slippage_comes_from_the_runners_season(tmp_path):
     assert [(o["side"], o["symbol"]) for o in result.orders] == [("sell", "BTC/USD")]
     assert "500 basis points (5%)" in llm.calls[-1].prompt
     assert "25 basis points" not in llm.calls[-1].prompt
+
+
+# ---- crypto quotes from the Alpaca bid/ask midpoint ----
+
+class AlpacaBook:
+    """An AlpacaProvider over a fake session answering from `book`.
+
+    book: {symbol: latestQuote dict}, where "age" becomes "t" (the clock's time
+    minus age) when asked. Each snapshot also carries a fresh last trade at
+    TRADE_PRICE, so a test fails if that trade is ever used.
+    """
+
+    TRADE_PRICE = "30000.00"
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.book = {s: self.quote(p, p) for s, p in PRICES.items()}
+        self.provider = AlpacaProvider("key", "secret", session=self)
+        self.provider.calls = []
+
+    def quote(self, bid, ask, age=timedelta(0)):
+        return {"bp": bid, "ap": ask, "age": age}
+
+    def latest_quote(self, symbol):
+        quote = dict(self.book[symbol])
+        if "age" in quote:
+            quote["t"] = (self.clock() - quote.pop("age")).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return quote
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        assert url.startswith("https://data.alpaca.markets/v1beta3/crypto/us/")
+        if url.endswith("/bars"):
+            return SimpleNamespace(status_code=200, headers={}, text=json.dumps({"bars": {}}))
+        trade = {"p": self.TRADE_PRICE, "t": self.clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        snapshots = {s: {"latestTrade": trade, "latestQuote": self.latest_quote(s)}
+                     for s in params["symbols"].split(",") if s in self.book}
+        return SimpleNamespace(status_code=200, headers={}, text=json.dumps({"snapshots": snapshots}))
+
+
+def alpaca_setup(tmp_path, llm):
+    books = []
+
+    def market_data(clock):
+        books.append(AlpacaBook(clock))
+        return books[0].provider
+
+    db, runner, clock = setup(tmp_path, llm, market_data=market_data)
+    return db, runner, clock, books[0]
+
+
+def test_prompt_checks_fills_and_stops_use_the_bid_ask_midpoint(tmp_path):
+    llm = FakeLLM({"trades": [buy("BTC/USD", "1000.00")]})
+    db, runner, clock, book = alpaca_setup(tmp_path, llm)
+    book.book["BTC/USD"] = book.quote("39990.00", "40010.00")
+    result = run_at(runner, clock, C, "decide", SATURDAY_NOON)
+    assert [o["status"] for o in result.orders] == ["filled"]
+    assert "- BTC/USD: $40,000.00\n" in llm.calls[0].prompt
+    assert "30,000" not in llm.calls[0].prompt
+    _, [position], [fill] = account(db)
+    assert fill["price"] == Decimal("40000.00") * Decimal("1.0025")
+
+    # The last trade (30000.00) is far below the stop; the midpoint just above it sells nothing.
+    stop = position["average_cost"] * (1 - ai_crypto.STOP)
+    above = str(stop.quantize(Decimal("0.01"), rounding="ROUND_UP") + Decimal("0.01"))
+    book.book["BTC/USD"] = book.quote(above, above)
+    assert run_at(runner, clock, C, "stops", SATURDAY_NOON + timedelta(minutes=30)).orders == ()
+
+    below = stop.quantize(Decimal("0.01"), rounding="ROUND_DOWN")
+    book.book["BTC/USD"] = book.quote(str(below - Decimal("1.00")), str(below + Decimal("1.00")))
+    [order] = run_at(runner, clock, C, "stops", SATURDAY_NOON + timedelta(hours=1)).orders
+    assert (order["side"], order["status"]) == ("sell", "filled")
+    _, positions, fills = account(db)
+    assert positions == [] and fills[-1]["price"] == below * Decimal("0.9975")
+
+
+BAD_BOOKS = {
+    "no latestQuote": None,
+    "no bid": {"ap": "2000.00"},
+    "no ask": {"bp": "2000.00"},
+    "bid 0": {"bp": 0, "ap": "2000.00"},
+    "ask 0": {"bp": "2000.00", "ap": 0},
+    "negative bid": {"bp": -1, "ap": "2000.00"},
+    "NaN ask": {"bp": "2000.00", "ap": float("nan")},
+    "infinite bid": {"bp": float("inf"), "ap": "2000.00"},
+    "text bid": {"bp": "abc", "ap": "2000.00"},
+    "bool ask": {"bp": "2000.00", "ap": True},
+    "crossed": {"bp": "2000.02", "ap": "2000.01"},
+    "no time": {"bp": "2000.00", "ap": "2000.02"},
+    "bad time": {"bp": "2000.00", "ap": "2000.02", "t": "yesterday"},
+    "number time": {"bp": "2000.00", "ap": "2000.02", "t": 1799539200},
+}
+
+
+@pytest.mark.parametrize("kind", list(BAD_BOOKS))
+def test_unusable_bid_ask_is_no_quote_and_never_the_last_trade(tmp_path, kind):
+    llm = FakeLLM({"trades": [buy("ETH/USD", "1000.00"), buy("SOL/USD", "1000.00")]})
+    _db, runner, clock, book = alpaca_setup(tmp_path, llm)
+    bad = BAD_BOOKS[kind]
+    if bad is None:
+        book.book["ETH/USD"] = {}
+    elif kind.endswith("time"):
+        book.book["ETH/USD"] = bad
+    else:
+        book.book["ETH/USD"] = {**bad, "age": timedelta(0)}
+    assert "ETH/USD" not in book.provider.latest_quotes(["ETH/USD"], "crypto")
+    result = run_at(runner, clock, C, "decide", SATURDAY_NOON)
+    assert [(r["seq"], r["reason"]) for r in result.rejections] == [(0, "missing_quote")]
+    assert [(o["symbol"], o["status"]) for o in result.orders] == [("SOL/USD", "filled")]
+    assert "- ETH/USD: no data\n" in llm.calls[0].prompt
+
+
+def test_locked_bid_ask_is_usable(tmp_path):
+    _db, _runner, clock, book = alpaca_setup(tmp_path, FakeLLM())
+    book.book["ETH/USD"] = book.quote("2000.01", "2000.01")
+    quote = book.provider.latest_quotes(["ETH/USD"], "crypto")["ETH/USD"]
+    assert (quote.price, quote.bid, quote.ask) == (Decimal("2000.01"), Decimal("2000.01"), Decimal("2000.01"))
+    assert quote.timestamp == clock().astimezone(UTC)
+
+
+def test_old_bid_ask_is_stale_even_with_a_fresh_trade(tmp_path):
+    llm = FakeLLM({"trades": [buy("ETH/USD", "1000.00"), buy("SOL/USD", "1000.00")]})
+    _db, runner, clock, book = alpaca_setup(tmp_path, llm)
+    book.book["ETH/USD"] = book.quote("1999.00", "2001.00", age=timedelta(seconds=301))
+    book.book["SOL/USD"] = book.quote("99.00", "101.00", age=timedelta(seconds=300))
+    result = run_at(runner, clock, C, "decide", SATURDAY_NOON)
+    assert [(o["symbol"], o["status"], o["reject_reason"]) for o in result.orders] == [
+        ("ETH/USD", "rejected", "stale_quote"), ("SOL/USD", "filled", None)]
