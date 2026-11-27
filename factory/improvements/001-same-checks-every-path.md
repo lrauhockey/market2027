@@ -1,4 +1,4 @@
-status: applied
+status: revert-proposed
 target: factory/lessons.md
 scope: kit
 measure: changes.code
@@ -29,3 +29,11 @@ leaves out a field.
   key but differs in another field that changes its meaning (include it in the
   key or reject it).
 ```
+
+## Result
+1.33 → 1.67 over 3 runs: revert
+(`changes.code` per run: 003 0, 004 2, 004 2 before; 005 2, 005 2, 006 1 after.
+The two kinds of gap the line targets, a check missing on one path and a key
+missing a field, did not recur. The code findings after it were of other kinds:
+exceptions, time zones, retries, a config source. Under the rule the measure
+got worse, so this is a revert. The human may still choose to keep the line.)
