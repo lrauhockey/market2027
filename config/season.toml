@@ -1,0 +1,74 @@
+# Season settings. Dates are local times in `timezone`.
+name = "2027"
+timezone = "America/New_York"
+start = 2027-01-04T09:30:00
+end = 2027-12-31T16:00:00
+starting_cash = "100000.00"
+
+[slippage_bps]
+stock = 5
+crypto = 25
+
+[stale_quote_seconds]
+stock = 300
+crypto = 300
+
+[[competitors]]
+id = "ai-claude-stocks"
+name = "AI portfolio, Claude"
+market = "stocks"
+source = "Microcap"
+
+[[competitors]]
+id = "ai-openai-stocks"
+name = "AI portfolio, OpenAI"
+market = "stocks"
+source = "Microcap"
+
+[[competitors]]
+id = "ai-nemotron-stocks"
+name = "AI portfolio, Nemotron"
+market = "stocks"
+source = "Microcap"
+
+[[competitors]]
+id = "ai-claude-crypto"
+name = "AI portfolio, Claude"
+market = "crypto"
+source = "Microcap"
+
+[[competitors]]
+id = "ai-openai-crypto"
+name = "AI portfolio, OpenAI"
+market = "crypto"
+source = "Microcap"
+
+[[competitors]]
+id = "ai-nemotron-crypto"
+name = "AI portfolio, Nemotron"
+market = "crypto"
+source = "Microcap"
+
+[[competitors]]
+id = "trailing-stop"
+name = "Weekly pick with ladder and trailing stop"
+market = "stocks"
+source = "Alpaca strategy 1"
+
+[[competitors]]
+id = "wheel"
+name = "Cash-secured puts and covered calls"
+market = "options"
+source = "Alpaca strategy 2"
+
+[[competitors]]
+id = "congress"
+name = "Mirror a politician's disclosed trades"
+market = "stocks"
+source = "Alpaca strategy 3"
+
+[[competitors]]
+id = "oversold"
+name = "Oversold S&P 500 stocks that pass a quality filter"
+market = "stocks"
+source = "Oversold Scans + Stock Screener"
