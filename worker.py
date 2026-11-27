@@ -6,6 +6,7 @@ Importing this module starts nothing.
 import argparse
 import logging
 import signal
+import sqlite3
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,8 @@ logger = logging.getLogger("worker")
 TICK_SECONDS = 15
 DEFAULT_SEASON = ROOT / "config" / "season.toml"
 ONE_MICROSECOND = timedelta(microseconds=1)
+# What a bad --season file or --db file raises while the worker or command starts.
+SETUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
 
 
 class LockedProvider:
@@ -116,12 +119,17 @@ class Worker:
 
     def tick(self):
         """Submit one job per idle strategy that has due slots."""
-        now = self._now()
+        # UTC: New York datetimes compare and add by wall time around the fall back.
+        now = self._now().astimezone(UTC)
         for competitor_id in self._ids:
             job = self._jobs.get(competitor_id)
             if job is not None and not job.done():
                 continue
-            due = self.due_slots(competitor_id, now)
+            try:
+                due = self.due_slots(competitor_id, now)
+            except Exception:
+                logger.exception("could not compute due slots for %s", competitor_id)
+                continue
             if due:
                 self._jobs[competitor_id] = self.executor.submit(self._run_due, competitor_id, due)
 
@@ -133,6 +141,8 @@ class Worker:
                 if result.error:
                     line += f" {result.error}"
                 logger.info("%s", one_line(line))
+                if result.status == "busy":
+                    break  # a manual run holds the lock: retry from this slot next tick
         except Exception:
             logger.exception("job for %s failed", competitor_id)
 
@@ -150,14 +160,21 @@ def main(argv=None):
         print(one_line(f"error: no database at {args.db}"), file=sys.stderr)
         return 2
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    season = load_season(args.season)
-    registry = build_registry(season)
-    print_registry(season, args.db, registry)
+
+    def out(line):
+        print(line, flush=True)
 
     def clock():
         return datetime.now(UTC)
 
-    runner = Runner(args.db, season, registry, build_market_data(clock), clock)
+    try:
+        season = load_season(args.season)
+        registry = build_registry(season)
+        print_registry(season, args.db, registry, out)
+        runner = Runner(args.db, season, registry, build_market_data(clock, out), clock)
+    except SETUP_ERRORS as exc:
+        print(one_line(f"error: {exc}"), file=sys.stderr)
+        return 2
     worker = Worker(runner, registry, season, clock)
     stop = threading.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -168,7 +185,7 @@ def main(argv=None):
         except Exception:
             logger.exception("tick failed")
         stop.wait(TICK_SECONDS)
-    print("stopping: waiting for runs in progress")
+    out("stopping: waiting for runs in progress")
     worker.shutdown()
     return 0
 

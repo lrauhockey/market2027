@@ -16,7 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from engine.registry import build_registry
 from engine.runner import Runner
 from engine.season import load_season
-from worker import DEFAULT_SEASON, build_market_data, one_line, print_registry
+from worker import (
+    DEFAULT_SEASON,
+    SETUP_ERRORS,
+    build_market_data,
+    one_line,
+    print_registry,
+)
 
 
 def parse_args(argv):
@@ -69,13 +75,18 @@ def main(argv=None, out=print):
     if not Path(args.db).is_file():
         out(one_line(f"error: no database at {args.db}"))
         return 2
-    season = load_season(args.season)
 
     def clock():
         return datetime.now(UTC)
 
-    market_data = build_market_data(clock, out) if not args.list else None
-    runner = Runner(args.db, season, build_registry(season), market_data, clock)
+    try:
+        season = load_season(args.season)
+        registry = build_registry(season)
+        market_data = build_market_data(clock, out) if not args.list else None
+        runner = Runner(args.db, season, registry, market_data, clock)
+    except SETUP_ERRORS as exc:
+        out(one_line(f"error: {exc}"))
+        return 2
     return run_command(runner, args, out)
 
 

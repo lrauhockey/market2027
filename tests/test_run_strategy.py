@@ -1,3 +1,4 @@
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime
@@ -14,10 +15,13 @@ from tests.runner_fakes import (
     DEV_SEASON,
     ROOT,
     SEASON,
+    A,
     FakeClock,
+    FakeStrategy,
     FreshQuotes,
     dump,
     make_db,
+    make_runner,
 )
 
 ORDER = {"seq": 0, "side": "buy", "symbol": "SPY", "quantity": None, "notional_cents": 9800000,
@@ -150,3 +154,35 @@ def test_cli_list_missing_database_exits_2_without_creating():
     assert result.returncode == 2
     assert "no database" in result.stdout
     assert not Path(path).exists()
+
+
+def test_main_mismatched_db_and_season_exits_2(tmp_path):
+    db = make_db(tmp_path)
+    out = []
+    code = main(["example-spy", "--dry-run", "--db", str(db), "--season",
+                 str(ROOT / "config" / "season-dev.toml")], out.append)
+    assert code == 2
+    assert out[-1] == f"error: database {db} has no competitor 'example-spy'; check --db and --season"
+    names = {r[0] for r in sqlite3.connect(db).execute("SELECT name FROM sqlite_master")}
+    assert "runs" not in names
+
+
+def test_main_bad_season_file_exits_2(tmp_path):
+    db = make_db(tmp_path)
+    out = []
+    assert main(["--list", "--db", str(db), "--season", str(tmp_path / "none.toml")], out.append) == 2
+    [line] = out
+    assert line.startswith("error: ")
+
+
+def test_surrogate_error_prints(tmp_path):
+    def fail(ctx):
+        raise RuntimeError("bad \ud800")
+
+    db = make_db(tmp_path)
+    clock = FakeClock(datetime(2027, 1, 4, 9, 40, tzinfo=NEW_YORK))
+    code, out = run(make_runner(db, [FakeStrategy(A, action=fail)], clock), A)
+    assert code == 1
+    assert out[-1] == "error: RuntimeError: bad \\ud800"
+    for line in out:
+        line.encode("utf-8")

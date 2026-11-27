@@ -81,7 +81,7 @@ lock, rows of that competitor still `running` (left by a crashed process) become
 **Errors**: any exception from `run` (an `LLMError` included), or an invalid
 result, makes the run `error`: nothing is submitted and state is not saved. The
 error is stored as `<ExceptionType>: <message>` on one line, at most 500
-characters; the traceback goes to the `runner` logger. Order rejections
+characters, with unencodable characters escaped; the traceback goes to the `runner` logger. Order rejections
 (`missing_quote`, `market_closed`, ...) are normal outcomes and leave the run
 `ok`. If the ledger raises on an order, that order is `error`, the run is
 `error`, and later orders stay `not_submitted`.
@@ -110,13 +110,16 @@ Created in the season database with `CREATE TABLE IF NOT EXISTS`; the ledger's
 ```bash
 venv/bin/python worker.py --db PATH [--season config/season.toml]
 ```
-`--db` is required and must exist. The worker prints the season, the database
+`--db` is required and must exist, and must hold every implemented competitor
+of `--season` (otherwise, or for a bad season file, one `error:` line and exit
+2). The worker prints the season, the database
 and each competitor as `implemented` or `not implemented`, then ticks about
 every 15 seconds. Each tick, for every implemented strategy not already
 running, it runs (via `run_slot`, in time order) every slot since the latest
 one recorded for that schedule, or since the season start. So overdue slots are
-recorded `missed` and recent ones run. Each strategy has its own thread; a job
-that fails is logged and the others carry on. Market data is
+recorded `missed` and recent ones run. A slot refused as `busy` (a manual run
+holds the lock) stops that job, so the next tick retries from it. Each strategy
+has its own thread; a job that fails is logged and the others carry on. Market data is
 `CachedProvider(AlpacaProvider(...))` behind a lock; with empty Alpaca keys the
 worker warns and every quote is missing. Ctrl-C or SIGTERM waits for runs in
 progress and exits 0. The dev server never starts the worker.
@@ -128,7 +131,8 @@ venv/bin/python scripts/run_strategy.py --list --db PATH [--season FILE]
 ```
 Runs one strategy once, now, and prints the run, its orders and any error.
 Exit 0 for `ok`, 1 for `error` or `already running`, 2 for bad arguments, a
-missing database, or an unknown, not implemented or unknown-schedule request.
+missing or mismatched database, a bad season file, or an unknown, not
+implemented or unknown-schedule request.
 During the season use only `--dry-run` (no manual trades).
 
 ## Trying the example in dev

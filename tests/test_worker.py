@@ -1,6 +1,7 @@
 import dataclasses
 import logging
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -9,7 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, time, timedelta
 
 from engine.ledger import Ledger
-from engine.schedule import market_days
+from engine.runner import RunResult
+from engine.schedule import every_day, market_days
 from engine.season import init_season
 from engine.strategy import Order
 from llm.errors import LLMTimeoutError
@@ -292,3 +294,76 @@ def test_cli_starts_lists_competitors_and_stops_on_sigterm(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_busy_slot_is_retried_not_skipped(tmp_path):
+    s = FakeStrategy(A, schedules=(market_days("d", time(15, 0), time(15, 5)),))
+    runner, worker, clock = setup(tmp_path, [s], ny(2027, 1, 4, 15, 6))
+    real = runner.run_slot
+    calls = []
+
+    def run_slot(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            return RunResult(None, "busy")  # a manual run holds the lock
+        return real(*args)
+
+    runner.run_slot = run_slot
+    worker.tick()
+    assert len(calls) == 1
+    assert runner.runs() == []
+    clock.now = ny(2027, 1, 4, 15, 7)
+    worker.tick()
+    assert statuses(runner) == [("2027-01-04T20:00:00+00:00", "ok"), ("2027-01-04T20:05:00+00:00", "ok")]
+
+
+def test_due_slots_failure_for_one_strategy_does_not_skip_others(tmp_path, caplog):
+    runner, worker, _clock = setup(tmp_path, [FakeStrategy(A), FakeStrategy(B)], ny(2027, 1, 4, 9, 50))
+    real = worker.due_slots
+
+    def due_slots(competitor_id, now):
+        if competitor_id == A:
+            raise sqlite3.OperationalError("database is locked")
+        return real(competitor_id, now)
+
+    worker.due_slots = due_slots
+    worker.tick()
+    assert runner.runs(A) == []
+    assert len(runner.runs(B)) == 1
+    assert any("could not compute due slots for ai-claude-stocks" in r.getMessage() for r in caplog.records)
+
+
+def test_tick_with_new_york_clock_in_repeated_hour(tmp_path):
+    s = FakeStrategy(A, schedules=(every_day("c", 30),))
+    season = dataclasses.replace(SEASON, start=ny(2027, 11, 7, 0, 0))
+    runner, worker, _clock = setup(tmp_path, [s], datetime(2027, 11, 7, 1, 35, fold=1, tzinfo=NEW_YORK), season)
+    worker.tick()
+    # Up to 06:35Z: 04:00..05:30Z are over 15 minutes late; 06:30Z is not a slot (second 01:30).
+    assert [st for _, st in statuses(runner)] == ["missed"] * 4
+    assert s.calls == []
+
+
+def _cli(*argv):
+    return subprocess.run([sys.executable, "worker.py", *argv], check=False, cwd=ROOT, env=NO_KEYS,
+                          capture_output=True, text=True, timeout=60)
+
+
+def test_cli_mismatched_db_and_season_exits_2(tmp_path):
+    db = make_db(tmp_path)
+    result = _cli("--db", str(db), "--season", "config/season-dev.toml")
+    assert result.returncode == 2
+    assert f"error: database {db} has no competitor 'example-spy'; check --db and --season" in result.stderr
+    names = {r[0] for r in sqlite3.connect(db).execute("SELECT name FROM sqlite_master")}
+    assert "runs" not in names
+
+
+def test_cli_bad_season_file_or_db_exits_2(tmp_path):
+    db = make_db(tmp_path)
+    result = _cli("--db", str(db), "--season", str(tmp_path / "none.toml"))
+    assert result.returncode == 2
+    assert result.stderr.startswith("error: ")
+    junk = tmp_path / "junk.db"
+    junk.write_text("not sqlite")
+    result = _cli("--db", str(junk), "--season", "config/season-dev.toml")
+    assert result.returncode == 2
+    assert "Traceback" not in result.stderr
