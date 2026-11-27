@@ -6,7 +6,7 @@ runner sets the competitor and order key; the ledger sets the price.
 """
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -170,3 +170,28 @@ class RunContext:
     market_data: Any  # a marketdata.base.MarketDataProvider
     account: Account
     state: StateStore
+    llm: Any = None  # an object with complete_json(...) (llm.client.LLMClient), or None
+    rejections: list = field(default_factory=list)  # (seq, item JSON text, reason), filled by reject
+
+    def reject(self, seq, item, reason):
+        """Record that item `seq` of this run's decision was refused.
+
+        `item` is what the model sent (any JSON value; Decimal is written as its
+        exact string). Saved with the run's orders, only when `run` succeeds.
+        """
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            raise TypeError(f"rejection seq must be an int, not {type(seq).__name__}")
+        if seq < 0:
+            raise ValueError(f"rejection seq must be >= 0, not {seq}")
+        if not isinstance(reason, str):
+            raise TypeError(f"rejection reason must be a str, not {type(reason).__name__}")
+        if not reason:
+            raise ValueError("rejection reason must not be empty")
+        text = json.dumps(item, default=_json_decimal, separators=(",", ":"), allow_nan=False)
+        self.rejections.append((seq, text, reason))
+
+
+def _json_decimal(value):
+    if isinstance(value, Decimal):
+        return str(value)
+    raise TypeError(f"rejected item holds a {type(value).__name__}, not a JSON value")

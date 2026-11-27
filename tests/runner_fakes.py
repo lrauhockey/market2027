@@ -84,9 +84,9 @@ def make_db(tmp_path, season=SEASON, name="season.db"):
     return path
 
 
-def make_runner(db, strategies, clock, market_data=None, season=SEASON):
+def make_runner(db, strategies, clock, market_data=None, season=SEASON, llm=None):
     registry = build_registry(season, {s.id: (lambda s=s: s) for s in strategies})
-    return Runner(db, season, registry, market_data or FreshQuotes(clock), clock)
+    return Runner(db, season, registry, market_data or FreshQuotes(clock), clock, llm)
 
 
 def dump(db, tables=TABLES):

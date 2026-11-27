@@ -88,7 +88,8 @@ def test_context_fields(db, clock):
     [ctx] = s.calls
     assert {f.name for f in fields(RunContext)} == {
         "competitor_id", "run_id", "schedule", "slot_at", "dry_run", "clock", "market_data",
-        "account", "state"}
+        "account", "state", "llm", "rejections"}
+    assert ctx.llm is None and ctx.rejections == [] and result.rejections == ()
     assert ctx.competitor_id == A and ctx.run_id == result.run_id and ctx.schedule == "d"
     assert ctx.slot_at == SLOT and ctx.dry_run is False
     assert ctx.clock() == clock.now
@@ -741,3 +742,162 @@ def test_past_slot_with_new_york_clock_is_not_future(db):
     # 01:10 second occurrence (06:10Z) is after 01:30 first occurrence (05:30Z).
     clock = FakeClock(datetime(2027, 11, 7, 1, 10, fold=1, tzinfo=NEW_YORK))
     assert make_runner(db, [s], clock).run_slot(A, "c", FALL_BACK_FIRST).status == "missed"
+
+
+# ---- LLM client and rejections ----
+
+class FakeClient:
+    def __init__(self, fail_close=False):
+        self.thread = threading.get_ident()
+        self.closed = 0
+        self.fail_close = fail_close
+
+    def complete_json(self, *args, **kwargs):
+        raise AssertionError("not called here")
+
+    def close(self):
+        self.closed += 1
+        if self.fail_close:
+            raise OSError("close failed")
+
+
+def client_factory(made, **kwargs):
+    def factory():
+        made.append(FakeClient(**kwargs))
+        return made[-1]
+    return factory
+
+
+def test_llm_factory_called_once_per_executed_run_and_closed(db, clock):
+    made = []
+    seen = []
+    s = FakeStrategy(A, schedules=TWO_SLOTS, action=lambda ctx: seen.append(ctx.llm) or [])
+    runner = make_runner(db, [s], clock, llm=client_factory(made))
+    clock.now = SLOT + timedelta(minutes=1)
+    assert runner.run_slot(A, "d", SLOT - timedelta(minutes=10)).status == "ok"
+    assert runner.run_slot(A, "d", SLOT).status == "ok"
+    assert runner.run_slot(A, "d", SLOT).status == "already_done"
+    assert runner.run_now(A).status == "ok"
+    assert len(made) == 3 and seen == made
+    assert [c.closed for c in made] == [1, 1, 1]
+
+
+def test_missed_slot_builds_no_client(db):
+    made = []
+    clock = FakeClock(SLOT + timedelta(minutes=15))
+    runner = make_runner(db, [FakeStrategy(A)], clock, llm=client_factory(made))
+    assert runner.run_slot(A, "d", SLOT).status == "missed"
+    assert made == []
+
+
+def test_client_is_closed_when_the_run_fails(db, clock):
+    made = []
+
+    def fail(ctx):
+        raise ProviderError("down", True)
+
+    runner = make_runner(db, [FakeStrategy(A, action=fail)], clock, llm=client_factory(made))
+    assert runner.run_slot(A, "d", SLOT).status == "error"
+    assert made[0].closed == 1
+
+
+def test_client_close_failure_keeps_the_run_status(db, clock, caplog):
+    made = []
+    runner = make_runner(db, [FakeStrategy(A, orders=[BUY])], clock, llm=client_factory(made, fail_close=True))
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "ok" and result.orders[0]["status"] == "filled"
+    assert any("closing the LLM client failed" in r.getMessage() for r in caplog.records)
+
+
+def test_client_is_built_in_the_run_thread(db, clock):
+    made = []
+    runner = make_runner(db, [FakeStrategy(A)], clock, llm=client_factory(made))
+    thread = threading.Thread(target=runner.run_slot, args=(A, "d", SLOT))
+    thread.start()
+    thread.join()
+    assert made[0].thread == thread.ident
+
+
+def test_factory_failure_is_an_error_run(db, clock):
+    def factory():
+        raise sqlite3.OperationalError("unable to open database")
+
+    s = FakeStrategy(A)
+    runner = make_runner(db, [s], clock, llm=factory)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "error" and result.error == "OperationalError: unable to open database"
+    assert s.calls == []
+
+
+def reject_and(orders, *rejected):
+    def action(ctx):
+        for seq, item, reason in rejected:
+            ctx.reject(seq, item, reason)
+        return orders
+    return action
+
+
+def test_rejections_are_recorded_with_the_orders(db, clock):
+    item = {"symbol": "XYZ", "usd": Decimal("1.50"), "n": [1, None, True]}
+    s = FakeStrategy(A, action=reject_and([BUY], (3, item, "position_limit"), (1, "junk", "invalid_item")))
+    runner = make_runner(db, [s], clock)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "ok"
+    expected = [(1, '"junk"', "invalid_item"),
+                (3, '{"symbol":"XYZ","usd":"1.50","n":[1,null,true]}', "position_limit")]
+    assert [(r["seq"], r["item"], r["reason"]) for r in runner.run_rejections(result.run_id)] == expected
+    assert [(r["seq"], r["item"], r["reason"]) for r in result.rejections] == expected
+    assert result.rejections[0]["run_id"] == result.run_id
+
+
+def test_dry_run_records_rejections(db, clock):
+    s = FakeStrategy(A, action=reject_and([BUY], (0, {"a": 1}, "unknown_symbol")))
+    runner = make_runner(db, [s], clock)
+    before = dump(db)
+    result = runner.run_now(A)
+    assert [r["reason"] for r in result.rejections] == ["unknown_symbol"]
+    assert dump(db) == before
+
+
+@pytest.mark.parametrize("result", [None, [object()]])
+def test_no_rejections_when_the_run_is_an_error(db, clock, result):
+    def action(ctx):
+        ctx.reject(0, "x", "invalid_item")
+        if result is None:
+            raise RuntimeError("boom")
+        return result
+
+    runner = make_runner(db, [FakeStrategy(A, action=action)], clock)
+    run = runner.run_slot(A, "d", SLOT)
+    assert run.status == "error" and run.rejections == ()
+    assert rows(db, "SELECT COUNT(*) FROM run_rejections") == [(0,)]
+
+
+@pytest.mark.parametrize(("args", "error"), [
+    ((True, "x", "r"), TypeError),
+    (("0", "x", "r"), TypeError),
+    ((-1, "x", "r"), ValueError),
+    ((0, "x", ""), ValueError),
+    ((0, "x", None), TypeError),
+    ((0, object(), "r"), TypeError),
+    ((0, 1.5j, "r"), TypeError),
+])
+def test_reject_checks_its_arguments(db, clock, args, error):
+    caught = []
+
+    def action(ctx):
+        with pytest.raises(error):
+            ctx.reject(*args)
+        caught.append(True)
+        return []
+
+    runner = make_runner(db, [FakeStrategy(A, action=action)], clock)
+    assert runner.run_slot(A, "d", SLOT).status == "ok"
+    assert caught == [True]
+
+
+def test_rejections_table_keeps_user_version(db, clock):
+    make_runner(db, [FakeStrategy(A)], clock)
+    names = {r[0] for r in rows(db, "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "run_rejections" in names
+    assert rows(db, "PRAGMA user_version") == [(1,)]

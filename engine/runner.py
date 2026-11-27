@@ -1,6 +1,6 @@
 """Runs strategies and records every run, its orders and its error.
 
-Tables `runs`, `run_orders` and `strategy_state` sit in the season database,
+Tables `runs`, `run_orders`, `run_rejections` and `strategy_state` sit in the season database,
 created with CREATE TABLE IF NOT EXISTS; the ledger's user_version is left
 alone. No connection is shared between threads: each call opens its own, and
 each executed run opens its own Ledger. A strategy never runs twice at once:
@@ -64,6 +64,15 @@ SCHEMA = (
         UNIQUE (run_id, seq)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS run_rejections (
+        id INTEGER PRIMARY KEY,
+        run_id INTEGER NOT NULL REFERENCES runs(id),
+        seq INTEGER NOT NULL,
+        item TEXT NOT NULL,
+        reason TEXT NOT NULL
+    )
+    """,
     STATE_SCHEMA,
 )
 
@@ -74,6 +83,7 @@ class RunResult:
     status: str  # ok, error, missed, interrupted, already_done or busy
     orders: tuple = ()  # run_orders rows as dicts, by seq
     error: str | None = None
+    rejections: tuple = ()  # run_rejections rows as dicts, by seq
 
 
 def error_text(exc):
@@ -131,7 +141,12 @@ def validate_orders(result):
 
 
 class Runner:
-    def __init__(self, db_path, season, registry, market_data, clock):
+    def __init__(self, db_path, season, registry, market_data, clock, llm=None):
+        """`llm`: None, or a zero-argument callable returning an object with complete_json(...).
+
+        It is called once per executed run, in the thread doing the run; the object's
+        close(), when it has one, is called when the run ends.
+        """
         if not Path(db_path).is_file():
             raise FileNotFoundError(f"no season database at {db_path}")
         self.db_path = db_path
@@ -139,6 +154,7 @@ class Runner:
         self.registry = registry
         self.market_data = market_data
         self.clock = clock
+        self.llm = llm
         self.lock_dir = Path(f"{db_path}.locks")
         with closing(connect(db_path)) as conn:
             known = {row[0] for row in conn.execute("SELECT id FROM competitors")}
@@ -284,19 +300,23 @@ class Runner:
                     )
             finally:
                 os.close(lock)
-        return RunResult(run_id, status, tuple(self.run_orders(run_id)), error)
+        return RunResult(run_id, status, tuple(self.run_orders(run_id)), error,
+                         tuple(self.run_rejections(run_id)))
 
     def _run_strategy(self, strategy, schedule_name, slot_at, dry_run, run_id):
         """Returns (status, error)."""
         competitor_id = strategy.id
         led = Ledger(self.db_path, self.season, self.market_data.calendar, self.clock)
+        client = None
         try:
+            client = None if self.llm is None else self.llm()
             with closing(connect(self.db_path)) as conn:
                 state = StateStore(conn, competitor_id, self.clock)
                 context = RunContext(
                     competitor_id=competitor_id, run_id=run_id, schedule=schedule_name,
                     slot_at=slot_at, dry_run=dry_run, clock=self.clock,
                     market_data=self.market_data, account=Account(led, competitor_id), state=state,
+                    llm=client,
                 )
                 try:
                     orders = validate_orders(strategy.run(context))
@@ -307,11 +327,20 @@ class Runner:
                     if not dry_run:
                         state.write()
                     self._record_orders(conn, run_id, orders, "dry_run" if dry_run else "not_submitted")
+                    self._record_rejections(conn, run_id, context.rejections)
                 if dry_run:
                     return "ok", None
                 return self._submit(conn, led, competitor_id, run_id, orders)
         finally:
-            led.close()
+            try:
+                close = getattr(client, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception:
+                        logger.exception("run %s of %s: closing the LLM client failed", run_id, competitor_id)
+            finally:
+                led.close()
 
     def _record_orders(self, conn, run_id, orders, status):
         for seq, order in enumerate(orders):
@@ -321,6 +350,13 @@ class Runner:
                 (run_id, seq, order.symbol, order.asset_class, order.side,
                  None if order.quantity is None else str(Decimal(order.quantity)),
                  None if order.notional is None else ledger._to_cents(order.notional), status),
+            )
+
+    def _record_rejections(self, conn, run_id, rejections):
+        for seq, item, reason in rejections:
+            conn.execute(
+                "INSERT INTO run_rejections (run_id, seq, item, reason) VALUES (?, ?, ?, ?)",
+                (run_id, seq, item, reason),
             )
 
     def _submit(self, conn, led, competitor_id, run_id, orders):
@@ -369,6 +405,10 @@ class Runner:
             if row["quantity"] is not None:
                 row["quantity"] = Decimal(row["quantity"])
         return rows
+
+    def run_rejections(self, run_id):
+        """A run's refused decision items as dicts, by seq. `item` is the JSON text."""
+        return self._dicts("SELECT * FROM run_rejections WHERE run_id = ? ORDER BY seq, id", [run_id])
 
     def last_slot_at(self, competitor_id, schedule_name):
         """The latest slot recorded for a competitor and schedule (any status), or None."""
