@@ -135,6 +135,8 @@ def test_unknown_slot(tmp_path):
     ('{"x": Infinity}', "invalid_json", accept),
     ('{"x": -Infinity}', "invalid_json", accept),
     ('{"ok": false}', "invalid_reply", needs_ok),
+    ('{"x": 1e9999999999999999999}', "invalid_json", accept),
+    ('{"x": ' + "[" * 100000 + "]" * 100000 + "}", "invalid_json", accept),
 ])
 def test_invalid_reply_is_retried_once_then_raises(tmp_path, store, reply, outcome, validate):
     session = FakeSession(default=reply)
@@ -358,3 +360,57 @@ def test_key_never_appears_in_rows_logs_or_errors(tmp_path, store, caplog, failu
     assert key not in caplog.text
     for row in store.calls(COMPETITOR):
         assert key not in repr(row)
+
+
+def test_key_cut_at_the_error_text_limit_still_does_not_leak(tmp_path, store, caplog):
+    key = KEYS["CLAUDE_API_KEY"]
+    session = FakeSession(default=FakeResponse(401, None, "x" * 180 + key))
+    with caplog.at_level(logging.INFO, logger="llm"), pytest.raises(ProviderError) as info:
+        call(client(models(tmp_path), session, store))
+    for text in (str(info.value), caplog.text, repr(store.calls(COMPETITOR))):
+        assert key[:8] not in text
+
+
+def test_key_with_whitespace_in_a_header_error_does_not_leak(tmp_path, store, caplog):
+    key = KEYS["CLAUDE_API_KEY"] + "\n"
+    error = requests.exceptions.InvalidHeader(f"Invalid leading whitespace in header value: {key!r}")
+    session = FakeSession(default=error)
+    with caplog.at_level(logging.INFO, logger="llm"), pytest.raises(ProviderError) as info:
+        call(client(models(tmp_path), session, store, {**KEYS, "CLAUDE_API_KEY": key}))
+    for text in (str(info.value), caplog.text, repr(store.calls(COMPETITOR))):
+        assert KEYS["CLAUDE_API_KEY"] not in text
+
+
+def test_real_session_header_error_does_not_leak(tmp_path, store, caplog):
+    class NoNetwork(requests.adapters.BaseAdapter):
+        def send(self, *args, **kwargs):
+            raise AssertionError("no request may leave the test")
+
+        def close(self):
+            pass
+
+    session = requests.Session()
+    session.mount("https://", NoNetwork())
+    key = KEYS["CLAUDE_API_KEY"] + "\n"
+    with caplog.at_level(logging.INFO, logger="llm"), pytest.raises(ProviderError) as info:
+        call(client(models(tmp_path), session, store, {**KEYS, "CLAUDE_API_KEY": key}))
+    for text in (str(info.value), caplog.text, repr(store.calls(COMPETITOR))):
+        assert KEYS["CLAUDE_API_KEY"] not in text
+
+
+def test_reply_with_lone_surrogate_is_provider_error_and_stored(tmp_path, store):
+    body = {"content": [{"type": "text", "text": "\ud800"}], "usage": {"input_tokens": 1, "output_tokens": 1}}
+    with pytest.raises(ProviderError):
+        call(client(models(tmp_path), FakeSession(default=FakeResponse(200, body)), store))
+    assert [r["outcome"] for r in store.calls(COMPETITOR)] == ["provider_error"]
+
+
+def test_validate_message_with_lone_surrogate_is_stored(tmp_path, store):
+    def reject(data):
+        raise ValueError(data["s"])
+
+    with pytest.raises(InvalidReplyError):
+        call(client(models(tmp_path), FakeSession(default='{"s": "\\ud800"}'), store), validate=reject)
+    rows = store.calls(COMPETITOR)
+    assert [r["outcome"] for r in rows] == ["invalid_reply"] * 2
+    assert "\\ud800" in rows[0]["error"]

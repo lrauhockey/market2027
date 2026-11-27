@@ -59,11 +59,12 @@ def send(session, spec, key, system, prompt, max_tokens, timeout):
     except requests.Timeout:
         raise LLMTimeoutError(f"{spec.provider} {spec.model}: no reply within {timeout}s") from None
     except requests.RequestException as exc:
-        raise ProviderError(_clean(f"{spec.provider} {spec.model}: network error {exc}", key), True) from None
+        # Only the type: the exception text can hold header values, the key among them.
+        raise ProviderError(f"{spec.provider} {spec.model}: network error {type(exc).__name__}", True) from None
     status = response.status_code
     if not 200 <= status < 300:
         retryable = status == 429 or status >= 500
-        text = _clean(str(response.text)[:ERROR_TEXT_CHARS], key)
+        text = _clean(str(response.text), key)[:ERROR_TEXT_CHARS]
         raise ProviderError(f"{spec.provider} {spec.model}: HTTP {status} {text}", retryable)
     try:
         return parse(response.json())
@@ -74,7 +75,7 @@ def send(session, spec, key, system, prompt, max_tokens, timeout):
 def _parse_anthropic(data):
     text = "".join(block["text"] for block in data["content"] if block["type"] == "text")
     usage = data["usage"]
-    return Reply(text, _tokens(usage["input_tokens"]), _tokens(usage["output_tokens"]))
+    return Reply(_storable(text), _tokens(usage["input_tokens"]), _tokens(usage["output_tokens"]))
 
 
 def _parse_chat(data):
@@ -82,7 +83,12 @@ def _parse_chat(data):
     if not isinstance(text, str):
         raise TypeError("content is not text")
     usage = data["usage"]
-    return Reply(text, _tokens(usage["prompt_tokens"]), _tokens(usage["completion_tokens"]))
+    return Reply(_storable(text), _tokens(usage["prompt_tokens"]), _tokens(usage["completion_tokens"]))
+
+
+def _storable(text):
+    text.encode("utf-8")  # a lone surrogate raises UnicodeEncodeError, a ValueError
+    return text
 
 
 def _tokens(value):

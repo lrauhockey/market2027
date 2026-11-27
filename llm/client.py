@@ -71,8 +71,10 @@ def parse_reply(text):
         body = fenced.group(1)
     try:
         data = json.loads(body, parse_float=Decimal, parse_constant=_refuse_constant)
-    except ValueError as exc:
-        raise InvalidReplyError(f"reply is not JSON: {exc}"[:ERROR_CHARS], "invalid_json") from None
+    except (ValueError, ArithmeticError, RecursionError) as exc:
+        # ArithmeticError: a number Decimal cannot hold; RecursionError: absurd nesting.
+        raise InvalidReplyError(f"reply is not JSON: {type(exc).__name__} {exc}"[:ERROR_CHARS],
+                                "invalid_json") from None
     if not isinstance(data, dict):
         raise InvalidReplyError("reply is not a JSON object", "invalid_json")
     return data
@@ -180,7 +182,10 @@ class LLMClient:
 
     def _report(self, slot, spec, used_backup, number, competitor_id, run_id, system, prompt,
                 attempt, started_at):
-        error = str(attempt.error) if attempt.error else None
+        error = None
+        if attempt.error:
+            # backslashreplace: a lone surrogate from validate's message cannot go into SQLite.
+            error = str(attempt.error).encode("utf-8", "backslashreplace").decode("utf-8")
         log.log(
             logging.INFO if attempt.error is None else logging.WARNING,
             "llm call at=%s slot=%s provider=%s model=%s backup=%s attempt=%d competitor=%s run=%s"
