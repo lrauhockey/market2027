@@ -7,6 +7,7 @@ Market 2027: a personal Flask app where ten simulated trading strategies compete
 during 2027 against the S&P 500. **Read `docs/PLAN.md` before any work**: it
 holds the rules, decisions and layout. Work is defined by the user stories in
 `factory/stories/`, listed in order in `factory/backlog.md`.
+Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
 
 ## Fresh checkout setup
 ```bash
