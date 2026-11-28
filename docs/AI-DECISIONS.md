@@ -1,7 +1,7 @@
 # AI decisions
 
-How an AI strategy's model reply becomes orders, and the AI crypto and AI stock
-strategies. The checks live in `engine/decisions.py` (no Flask imports, not
+How an AI strategy's model reply becomes orders, and the AI crypto, AI stock and
+trailing stop strategies. The checks live in `engine/decisions.py` (no Flask imports, not
 crypto-specific, so both strategies use them). Runner details are in `docs/RUNNER.md`.
 
 ## Reply format
@@ -179,7 +179,9 @@ schedule (fairness rule 3). A slot never falls back to another company's model.
   a quote older than `stale_quote_seconds`. So a `decide` run lists, and lets the
   model buy, only universe symbols whose quote is usable (the quote rule above)
   and not stale at `context.clock()` by the ledger's own rule (older than the
-  limit is stale; exactly at it is fresh). The quotes given to the checks and
+  limit is stale; exactly at it is fresh). The rule is
+  `decisions.fresh_symbols(quotes, symbols, asset_class, now, stale_seconds)`,
+  shared with the trailing stop strategy. The quotes given to the checks and
   the portfolio value are every held stock's quote (fresh or not) plus the
   buyable symbols' quotes: a buy of any other universe symbol is
   `missing_quote`, and a holding is valued at its latest usable price even when
@@ -245,3 +247,129 @@ schedule (fairness rule 3). A slot never falls back to another company's model.
 - The strategy never places an order or touches the database itself; the
   runner and ledger do. Manual runs (`scripts/run_strategy.py ... --dry-run`)
   are dry runs that still call the model.
+
+## Trailing stop strategy
+`strategies/trailing_stop/` (`TrailingStop`), registered in
+`strategies/__init__.py` as `trailing-stop` (PLAN section 4, "Trailing stop").
+The model only picks a symbol; fixed rules decide every add and exit.
+
+- **Competitor and slot**: `trailing-stop`, model slot `picker`
+  (`config/models.toml`, Claude, D7). The slot has no backup, so an invalid
+  reply means exactly two attempts.
+- **Universe and eligibility**: `config/universe/sp500.txt` then
+  `config/universe/small_mid.txt`, in file order, duplicates removed. A symbol
+  is eligible when its quote is usable (the quote rule above) and fresh by the
+  ledger's rule (`decisions.fresh_symbols`, as the AI stock strategy's buyable
+  symbols), and no stock of that symbol is held. The small and mid cap list is
+  mostly small caps; the prompt asks for a liquid mid or large cap, but the
+  model may still pick a small cap from it.
+- **Schedules**: `pick`, `weekly("pick", time(9, 35))`: the first trading day
+  of each ISO week at 09:35 New York (Monday, or Tuesday 2027-01-19 after the
+  MLK holiday). `checks`, `market_interval("checks", 5)`: 09:30, 09:35, ...,
+  15:55 on a full day (78), up to 12:55 on a 13:00 early-close day. Neither runs
+  on weekends or market holidays.
+- **Sizes** (constants at the top of `strategies/trailing_stop/__init__.py`):
+  the first buy is 20% of `account.starting_cash()` (`INITIAL`), the adds 5%
+  (`ADD_15`) and 8% (`ADD_20`), each rounded down to cents: $20,000, $5,000 and
+  $8,000 with $100,000. At most 3 stock positions (`MAX_POSITIONS`). Asset class
+  `stock`, whole shares. Season values come only from the account view:
+  `starting_cash()`, `slippage_bps("stock")` and `stale_quote_seconds("stock")`.
+- **Rules** (`strategies/trailing_stop/rules.py`, pure, `Decimal` only):
+  `check(ladder, price, *, add_15, add_20)` takes a
+  `Ladder(entry_price, added_15, added_20, trailing, high)` and returns a
+  `Step(action, reason, notional, ladder)`. Thresholds are relative to the first
+  entry price `e`; "at or below" includes equality; exactly one rule applies
+  per call, the first that matches:
+
+  | # | Condition | Action | Reason |
+  | --- | --- | --- | --- |
+  | 1 | price <= e x 0.75 (trailing or not) | `sell_all` | `hard_exit` |
+  | 2 | trailing: high' = max(high, price); price <= high' x 0.95 | `sell_all` | `trailing_stop` |
+  | 2 | trailing, otherwise (the ladder keeps high') | `hold` | `trailing` |
+  | 3 | price <= e x 0.80 and the -20% add not done | `add` of `add_20` | `add_20` |
+  | 4 | price <= e x 0.85 and the -15% add not done | `add` of `add_15` | `add_15` |
+  | 5 | price <= e x 0.90 and no add done | `sell_all` | `stop_loss` |
+  | 6 | price >= e x 1.10 (the ladder starts trailing with high = price; no order) | `hold` | `trail_start` |
+  | 7 | otherwise | `hold` | `hold` |
+
+  While trailing only the -25% exit and the trail apply: no add and no -10%
+  stop. `notional` is set only for an add. The returned ladder differs from the
+  input only in `trailing` and `high`; `check` never marks an add done.
+  `entry_price`, `price`, `add_15`, `add_20` and (when trailing) `high` must be
+  `Decimal` or int (not bool), finite and > 0: another type raises `TypeError`,
+  a non-finite or non-positive value `ValueError`, and trailing with no `high`
+  `ValueError`.
+- **Gaps**: one rule per check. A price that gaps past -20% gets the -20% add
+  now and, if still at or below -15% at the next check (5 minutes later), the
+  -15% add then. A gap to -25% or below sells all, with no add. With an add
+  done, -10% no longer sells.
+- **`check` is the reusable piece for S15**: the congress mirror reuses the same
+  ladder and trailing rules with adds of 25% and 40% of its initial buy, by
+  passing its own `add_15` and `add_20`.
+- **`pick` run**: reconciles (below); with 3 or more stock positions returns no
+  order with no model or market data call; with cash below the initial size
+  returns no order with no model call; reads one `latest_quotes` call for the
+  whole universe; with no eligible symbol returns no order with no model call;
+  otherwise fills the prompt and calls `context.llm.complete_json("picker",
+  system, prompt, validate, competitor_id=..., run_id=...)` and returns one
+  notional buy of the initial size, with a pending `entry` for it.
+- **Reply format**: `{"symbol": "XXXX", "reason": "one sentence"}`. `validate`
+  accepts only a JSON object whose `symbol` is a str that, after
+  `strip().upper()`, is an eligible symbol; other fields (a price included) are
+  ignored. It refuses anything else, so `complete_json` asks once more with the
+  same prompt. Each refused reply is recorded with `RunContext.reject` (seq 0,
+  1 in the order seen; the item is the reply) with the first matching reason:
+
+  | Reason | Reply |
+  | --- | --- |
+  | `invalid_pick` | not an object, or `symbol` missing or not a str |
+  | `unknown_symbol` | not in either list |
+  | `already_held` | a held stock |
+  | `no_data` | in a list, but with no fresh usable quote |
+
+  There is no regex or free-text extraction: a reply that is not JSON (`I pick
+  AAPL`) is invalid and never read as a ticker; it is not seen by `validate`, so
+  it records no rejection. **Skip the week**: when both attempts are refused
+  (`InvalidReplyError`) the run is `ok` with no order and the rejections
+  recorded; missed picks are never replayed. A refused first reply followed by a
+  valid one is recorded at seq 0 and the pick goes ahead. With no LLM client, or
+  on any other `LLMError` or a `MarketDataError`, the run is `error` and nothing
+  is submitted.
+- **Prompt files**: `strategies/trailing_stop/system.txt` and `prompt.txt`,
+  filled with `prompt_text.fill`. The prompt holds the decision time (`slot_at`
+  in New York; the clock for a manual run), the held symbols to avoid (or
+  "none"), the rules (one liquid mid or large cap, not held, from the listed
+  symbols only; moderate swing; long only; the engine sets the price), the buy
+  size and the ladder and trailing rules with their numbers, the eligible
+  symbols as one comma-separated list in universe order, and the reply format.
+  It holds no competitor id, slot or model name; identical inputs give
+  byte-identical text.
+- **State** (`context.state`): `ladders` is `{symbol: {"entry_price",
+  "added_15", "added_20", "trailing", "high"}}`; `pending` is a list of
+  `{"order_key", "symbol", "kind"}` with kind `entry`, `add_15` or `add_20`,
+  using the runner's order key (`docs/RUNNER.md`). Only stock holdings count.
+- **Reconciliation** (first, in every `pick` and `checks` run): each pending
+  item is applied only when the order with its key is `filled` and is a stock
+  buy of the same symbol. An `entry` creates the ladder with the entry price =
+  that order's ledger fill price (slippage included); an add sets its flag. A
+  rejected or missing order (not submitted, or the run errored), or one for
+  another symbol or side, is dropped and changes nothing, so a rejected add is
+  not done and is tried again at a later check. Then `pending` is cleared,
+  ladders of symbols no longer held are dropped, and a held stock with no ladder
+  is **adopted**: entry price = its ledger average cost, no adds, not trailing.
+- **`checks` run**: reconciles; with no stock held returns no order with no
+  market data call; otherwise reads one `latest_quotes` call for the held
+  stocks and goes through them in symbol order. A holding with no usable fresh
+  quote is left alone (its ladder, `high` included, is unchanged). Otherwise
+  `rules.check` runs with the dollar add sizes and the ladder's `trailing` and
+  `high` are saved. `sell_all` sells the whole held quantity. An `add` is placed
+  as a notional buy with a pending add only when the cash left after earlier
+  buys in this run (sell proceeds not counted) covers it and floor(notional /
+  (price x (1 + slippage))) is at least 1 share. An **unaffordable or zero-share
+  add** is not placed and not marked done: the position holds at that check and
+  the rule is evaluated again at the next one. Sells come first, then buys; each
+  pending key uses the order's final index in that list.
+- The strategy never places an order or touches the database itself; the
+  runner and ledger do. Manual runs (`scripts/run_strategy.py trailing-stop
+  --dry-run ...`) are dry runs: a dry `pick` still calls the model, and no
+  state is saved.

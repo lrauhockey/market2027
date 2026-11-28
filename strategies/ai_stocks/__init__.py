@@ -6,7 +6,7 @@ minutes in market hours) sells a whole holding at or below 15% under its average
 cost, with no model call. The three competitors differ only in id and slot.
 """
 import hashlib
-from datetime import UTC, time, timedelta
+from datetime import time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -116,10 +116,7 @@ class AIStocks(Strategy):
 
     def buyable(self, quotes, now, stale_seconds):
         """Universe symbols, in file order, with a usable quote no older than the ledger allows."""
-        limit = timedelta(seconds=stale_seconds)
-        now = now.astimezone(UTC)
-        return [s for s in self.symbols if decisions.usable_price(quotes, s, ASSET_CLASS) is not None
-                and now - quotes[s].timestamp.astimezone(UTC) <= limit]
+        return decisions.fresh_symbols(quotes, self.symbols, ASSET_CLASS, now, stale_seconds)
 
     def prompt(self, at, starting_cash, cash, positions, quotes, buyable, closes, slippage_bps, stale_seconds):
         """The filled prompt: identical inputs give identical text.

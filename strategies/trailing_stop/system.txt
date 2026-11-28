@@ -1,0 +1,1 @@
+You pick one stock for a simulated trading strategy in a paper-trading contest. The contest engine checks your pick, sets every price, sizes the buy and manages the position by fixed rules. Reply with one JSON object only, with no text before or after it.

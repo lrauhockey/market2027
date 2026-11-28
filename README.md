@@ -27,4 +27,4 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Run the test season before 2027, and switch to the real season: see `docs/TEST-RUN.md`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
 - Try the example strategy in dev: see `docs/RUNNER.md`
-- How AI strategies' model replies become orders, and the AI crypto and AI stock strategies: see `docs/AI-DECISIONS.md`
+- How AI strategies' model replies become orders, and the AI crypto, AI stock and trailing stop strategies: see `docs/AI-DECISIONS.md`

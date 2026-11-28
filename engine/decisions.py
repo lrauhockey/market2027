@@ -7,7 +7,7 @@ sets every price. Each item is accepted whole or rejected with the first failed
 check; accepted sells come before accepted buys. See docs/AI-DECISIONS.md.
 """
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 
 from engine.ledger import CRYPTO_STEP
@@ -48,6 +48,17 @@ def usable_price(quotes, symbol, asset_class):
     if not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
         return None
     return price
+
+
+def fresh_symbols(quotes, symbols, asset_class, now, stale_seconds):
+    """`symbols`, in order, with a usable quote no older than the ledger allows at `now`.
+
+    The ledger's stale rule: older than `stale_seconds` is stale, exactly at it is fresh.
+    """
+    limit = timedelta(seconds=stale_seconds)
+    now = now.astimezone(UTC)
+    return [s for s in symbols if usable_price(quotes, s, asset_class) is not None
+            and now - quotes[s].timestamp.astimezone(UTC) <= limit]
 
 
 def held(positions, asset_class):

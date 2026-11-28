@@ -1,0 +1,29 @@
+Decision time: {{decision_time}}
+
+## Task
+Pick one liquid mid or large cap US stock to buy for a moderate swing trade.
+
+## Held symbols (do not pick these)
+{{held}}
+
+## Rules
+- Pick exactly one symbol, spelled exactly as in the list below. Only the listed symbols can be picked: each is in the contest's S&P 500 or US small and mid cap list, has a recent price and is not held.
+- Choose a liquid mid or large cap, not held, from the listed symbols only, suited to a moderate swing.
+- Long only: the pick is bought, never sold short. No margin.
+- The engine sets every price; any price you send is ignored.
+- The buy is {{initial}} of the stock, in whole shares (the rest stays cash). At most {{max_positions}} positions are held at once.
+- After the buy the engine manages the position with fixed rules, checked every {{check_minutes}} minutes in market hours against the first entry price. Only the first rule that matches applies at each check:
+  - {{hard_exit}}% or more below the entry: sell all.
+  - {{add_20_at}}% or more below the entry: buy {{add_20}} more (once).
+  - {{add_15_at}}% or more below the entry: buy {{add_15}} more (once).
+  - {{stop_loss}}% or more below the entry, with no add made: sell all.
+  - {{trail_start}}% or more above the entry: start trailing {{trail_gap}}% below the highest price seen, and sell all when the price falls to that trail. While trailing, only the trail and the {{hard_exit}}% exit apply.
+- You cannot change these rules.
+
+## Symbols you can pick
+{{symbols}}
+
+## Reply format
+Reply with one JSON object and nothing else:
+{"symbol": "XXXX", "reason": "one sentence"}
+"symbol" is one ticker from the list above, spelled exactly.

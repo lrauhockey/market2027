@@ -2,6 +2,7 @@
 from strategies.ai_crypto import AICrypto
 from strategies.ai_stocks import AIStocks
 from strategies.example_spy import BuyHoldSpy
+from strategies.trailing_stop import TrailingStop
 
 IMPLEMENTATIONS = {
     "example-spy": BuyHoldSpy,
@@ -11,4 +12,5 @@ IMPLEMENTATIONS = {
     "ai-claude-stocks": lambda: AIStocks("ai-claude-stocks", "claude"),
     "ai-openai-stocks": lambda: AIStocks("ai-openai-stocks", "openai"),
     "ai-nemotron-stocks": lambda: AIStocks("ai-nemotron-stocks", "nemotron"),
+    "trailing-stop": TrailingStop,
 }
