@@ -128,12 +128,14 @@ that applies:
 2. **Report reason** (`Runner.run_report`): an `exits` report's holding with the
    fill's symbol and outcome `sell` gives `exit: <reason>`; a `scan` report's
    candidate with outcome `buy` gives `oversold scan: rank <rank>, Williams %R
-   <value>`; a trailing-stop `checks` report gives the `reason` of the order
-   whose `seq` is the fill's `run_orders.seq` (`hard_exit`, `trailing_stop`,
-   `stop_loss`, `add_20`, `add_15`).
+   <value>`; a `checks` report (trailing stop or congress) gives the `reason`
+   of the order whose `seq` is the fill's `run_orders.seq` (`hard_exit`,
+   `trailing_stop`, `stop_loss`, `add_20`, `add_15`, and for congress
+   `disclosed_sale`).
 3. A run of schedule `stops`: `stop loss`.
 4. Otherwise `—` (also for trailing-stop checks fills from before the `checks`
-   report existed).
+   report existed, and for congress `mirror` buy and sell fills: the `mirror`
+   report is not read).
 
 All text from models, reports and errors is HTML-escaped, and wraps so a long
 token never widens the page. A lone surrogate in a reason (a JSON `\ud800`
