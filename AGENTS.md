@@ -11,6 +11,7 @@ Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
 The strategy interface, schedules, runs and the worker are in `docs/RUNNER.md`.
 Read `docs/AI-DECISIONS.md` before touching AI strategies or model-picked strategies (trailing stop): reply format, validation, rejections.
 Read `docs/OVERSOLD.md` before touching the oversold strategy: Williams %R, scan, exits, reports, and the Buffett quality filter on SEC data (SEC limits are in `docs/DATA.md`).
+Congressional trade disclosures (sources checked, the House Clerk source, request rules, the store) are in `docs/CONGRESS-DATA.md`.
 The test season, `SEASON` (test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.
 Valuation snapshots, the SPY benchmark and the leaderboard measures are in `docs/METRICS.md`.
 The read-only leaderboard and competitor pages, their status lines, trade reasons, chart and the sample data command are in `docs/LEADERBOARD.md`.
@@ -47,6 +48,7 @@ bound to 127.0.0.1; without `--db` it shows the active season, `SEASON` in
 - Initialise, reset (test season only) or report on the active season: `venv/bin/python scripts/season.py init|reset|report [--db PATH [--season FILE]]`
 - Take an on-demand valuation snapshot (never trades): `venv/bin/python scripts/season.py snapshot [--db PATH [--season FILE]]`
 - Start, stop or check the app and the worker: `venv/bin/python scripts/ops.py start|stop|status [app|worker] [--port N]`
+- Import new House trade disclosures once, live, into a congress store (never trades): `venv/bin/python scripts/import_congress.py --db PATH [--limit N]`
 - Seed a sample season to look at the pages (a new temporary directory; prints the `app.py --db ... --season ...` command): `venv/bin/python scripts/seed_sample.py [--dir DIR]`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
   (`--list` lists the competitors)
