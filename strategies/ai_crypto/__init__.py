@@ -5,7 +5,6 @@ prompt in prompt.txt; engine/decisions.py checks them. `stops` (every 30
 minutes) sells a whole holding at or below 15% under its average cost, with no
 model call. The three competitors differ only in id and slot.
 """
-import re
 from datetime import UTC, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -13,8 +12,16 @@ from pathlib import Path
 from engine import decisions
 from engine.schedule import every_day
 from engine.strategy import Order, Strategy
-from marketdata.calendar import NEW_YORK
 from marketdata.universe import load_universe
+from strategies.prompt_text import (
+    CENT,
+    fill,
+    new_york_time,
+    number,
+    percent,
+    unit_usd,
+    usd,
+)
 
 HERE = Path(__file__).resolve().parent
 ASSET_CLASS = "crypto"
@@ -24,39 +31,6 @@ STOP = Decimal("0.15")  # below average cost
 HISTORY_DAYS = 14
 DECIDE_MINUTES = 240
 STOP_MINUTES = 30
-CENT = Decimal("0.01")
-UNIT = Decimal("0.0001")  # shown precision of average costs and stop prices
-PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
-WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-
-
-def fill(template, values):
-    """Replace each {{name}} in `template`; an unknown name raises KeyError."""
-    return PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
-
-
-def _number(value):
-    """Exact text of a Decimal or int; anything else (a float) raises."""
-    if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
-        raise TypeError(f"prompt number must be Decimal or int, not {type(value).__name__}")
-    return str(value)
-
-
-def _usd(value):
-    return "$" + format(Decimal(value).quantize(CENT, ROUND_HALF_UP), ",")
-
-
-def _unit_usd(value):
-    return "$" + format(Decimal(value).quantize(UNIT, ROUND_HALF_UP), ",")
-
-
-def _percent(fraction):
-    return format((fraction * 100).normalize(), "f")
-
-
-def _time(at):
-    local = at.astimezone(NEW_YORK)
-    return f"{WEEKDAYS[local.weekday()]} {local:%Y-%m-%d %H:%M} New York time ({local:%Z})"
 
 
 class AICrypto(Strategy):
@@ -112,9 +86,9 @@ class AICrypto(Strategy):
             share = "0" if value <= 0 else format((worth * 100 / value).quantize(CENT, ROUND_HALF_UP), "f")
             shown = "no data (valued at cost)" if price is None else "$" + format(price, ",")
             holdings.append(
-                f"- {p['symbol']}: quantity {_number(p['quantity'])}, average cost {_unit_usd(p['average_cost'])},"
-                f" price {shown}, value {_usd(worth)}, {share}% of portfolio value,"
-                f" stop {_unit_usd(p['average_cost'] * (1 - STOP))}"
+                f"- {p['symbol']}: quantity {number(p['quantity'])}, average cost {unit_usd(p['average_cost'])},"
+                f" price {shown}, value {usd(worth)}, {share}% of portfolio value,"
+                f" stop {unit_usd(p['average_cost'] * (1 - STOP))}"
             )
         prices = []
         history = []
@@ -126,24 +100,24 @@ class AICrypto(Strategy):
                 history.append(f"{symbol}: no data")
                 continue
             history.append(f"{symbol} (date open high low close):")
-            history += [f"  {b.day.isoformat()} {_number(b.open)} {_number(b.high)} {_number(b.low)}"
-                        f" {_number(b.close)}" for b in rows]
+            history += [f"  {b.day.isoformat()} {number(b.open)} {number(b.high)} {number(b.low)}"
+                        f" {number(b.close)}" for b in rows]
         return fill(self.prompt_template, {
-            "decision_time": _time(at),
-            "starting_cash": _usd(starting_cash),
-            "cash": _usd(cash),
-            "portfolio_value": _usd(value),
+            "decision_time": new_york_time(at),
+            "starting_cash": usd(starting_cash),
+            "cash": usd(cash),
+            "portfolio_value": usd(value),
             "holdings": "\n".join(holdings) or "None: all cash.",
             "prices": "\n".join(prices),
             "history": "\n".join(history),
             "symbols": ", ".join(self.symbols),
-            "max_position": _percent(LARGEST_POSITION),
-            "min_cash": _percent(MIN_CASH),
-            "stop": _percent(STOP),
-            "slippage_bps": _number(slippage_bps),
-            "slippage_percent": _percent(Decimal(slippage_bps) / 10000),
-            "stop_minutes": _number(STOP_MINUTES),
-            "decide_hours": _number(DECIDE_MINUTES // 60),
+            "max_position": percent(LARGEST_POSITION),
+            "min_cash": percent(MIN_CASH),
+            "stop": percent(STOP),
+            "slippage_bps": number(slippage_bps),
+            "slippage_percent": percent(Decimal(slippage_bps) / 10000),
+            "stop_minutes": number(STOP_MINUTES),
+            "decide_hours": number(DECIDE_MINUTES // 60),
         })
 
     def stops(self, context):
