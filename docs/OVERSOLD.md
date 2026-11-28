@@ -3,8 +3,9 @@
 The `oversold` competitor (PLAN section 4 "Oversold"): buy the most oversold
 S&P 500 stocks by 21-day Williams %R, and sell on recovery, a 10% stop or after
 20 trading days. Code: `strategies/oversold/` (`__init__.py` the strategy,
-`indicators.py` %R and trend, `quality.py` the quality filter place). It makes
-no model call and keeps no state: every run works from the ledger.
+`indicators.py` %R and trend, `quality.py` the quality filter, `buffett.py` the
+Buffett formulas), with SEC data from `marketdata/sec.py`. It makes no model
+call and keeps no state: every run works from the ledger.
 
 ## Constants
 At the top of `strategies/oversold/__init__.py`:
@@ -84,8 +85,10 @@ is `no_data`; one whose latest bar is not the last session is
    is 1-based.
 3. Free slots = 5 minus the stock positions held. Position size = starting cash
    x 20%, rounded down to cents.
-4. One `latest_quotes` call for the candidates not held (none when there are
-   none). A quote is fresh under the ledger's stale limit at the clock's time.
+4. One quality check (the Buffett filter, below), then one `latest_quotes`
+   call, for the candidates not held (neither when there are none). A quote is
+   fresh under the ledger's stale limit at the clock's time, judged after the
+   SEC lookups.
 5. Each candidate gets exactly one outcome, the first that applies, in rank
    order: `already_held`, `quality_failed`, `no_free_slot`, `not_enough_cash`
    (remaining cash below the position size: no smaller position is bought),
@@ -97,14 +100,118 @@ stock sold earlier can be bought at a later scan. A scan with no free slot
 still analyses and reports (every non-held candidate is `no_free_slot`).
 
 ## Quality filter (S09)
-`strategies/oversold/quality.py` is where S09's D6 filter goes ("Buffett score
-5 of 10 or better, then most oversold first": the score filters, %R ranks).
+PLAN D6: "Buffett score 5 of 10 or better, then most oversold first". The score
+only filters: candidates keep their %R rank and order, and a higher score never
+moves a candidate up. A candidate whose score is below 5, or whose SEC data is
+missing, is `quality_failed` and never bought.
+
 `Oversold(quality=None)` takes a callable `quality(symbols, context)` returning
-`{symbol: QualityResult(passed, detail)}`; the default `pass_all` passes every
-symbol with `detail` None. It is called once per scan with the non-held
-candidates in rank order, and not at all when there are none. Candidates past
-the free slots are still checked, so the scan shows their result. `detail` is
-stored in the report, so it takes the report's value types.
+`{symbol: QualityResult(passed, detail)}`. The default is `BuffettFilter` on a
+`SecClient` built from `config.SEC_USER_AGENT` (read when the strategy is built)
+and the cache `data/sec_cache.db`; building it makes no request and creates no
+file. `pass_all` (every symbol passes, `detail` None) stays for tests. The filter
+is called once per scan with the non-held candidates in rank order, and not at
+all when there are none. Candidates past the free slots are still checked, so
+the scan shows their result. It makes one `SecClient.lookup` call per scan
+(`docs/DATA.md` "SEC EDGAR"). `exits` and `stops` never call the filter or the
+SEC.
+
+### Inputs from SEC companyfacts
+Each input is read from the us-gaap `units.USD` entries of its concepts:
+
+| Input | Concepts, in priority order |
+| --- | --- |
+| Assets | `Assets` |
+| Liabilities | `Liabilities` |
+| Equity | `StockholdersEquity` |
+| CurrentAssets | `AssetsCurrent` |
+| CurrentLiabilities | `LiabilitiesCurrent` |
+| Cash | `CashAndCashEquivalentsAtCarryingValue` |
+| ShortTermInvestments | `ShortTermInvestments` |
+| Revenue | `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet` |
+| OperatingIncome | `OperatingIncomeLoss` |
+| InterestExpense | `InterestExpense` |
+| NetIncome | `NetIncomeLoss` |
+| OperatingCashFlow | `NetCashProvidedByUsedInOperatingActivities`, `NetCashProvidedByOperatingActivities` |
+| CapEx | `PaymentsToAcquirePropertyPlantAndEquipment` |
+
+An entry is **annual** when its `form` is `10-K` or `10-K/A`, its `val` is an
+int or a finite number (never a bool), and it is an instant (no `start`) or a
+duration of 350 to 380 days (`end - start`, inclusive). A quarterly duration
+inside a 10-K is not annual. When several annual entries share an `end`, the one
+with the latest `filed` wins (a restatement), and on a tie the later one in the
+reply.
+
+- Each input takes the annual value with the latest `end` across its concepts;
+  on a tie the concept earlier in the list wins (so the ASC 606 revenue concept
+  is used when `Revenues` is absent or ends earlier).
+- The **period end** is the latest `end` among the inputs found. An input whose
+  latest value ends before it counts as missing: fiscal years are never mixed.
+- The **earnings history** is the `NetIncomeLoss` annual durations, one per
+  distinct `end` (a 10-K's two comparative prior years count once), newest
+  first, at most 10.
+- Everything is `Decimal`; no float is used.
+
+### Formulas
+Ported from the old app's `formulas.py`, same keys, order, thresholds and
+comparisons. A ratio is rounded half-even to 4 places and the comparison uses
+the rounded value (`roe` and `operating_margin` are percentages).
+
+| # | Key | Formula | Passes when |
+| --- | --- | --- | --- |
+| 1 | `cash_test` | (Cash + ShortTermInvestments) / Liabilities | > 1.0 (Liabilities 0 passes, value None) |
+| 2 | `debt_to_equity` | Liabilities / Equity | < 0.5 |
+| 3 | `free_cash_flow` | (OperatingCashFlow - abs(CapEx)) / Liabilities | > 0.25 |
+| 4 | `roe` | NetIncome / Equity x 100 | > 15 |
+| 5 | `current_ratio` | CurrentAssets / CurrentLiabilities | > 1.5 |
+| 6 | `operating_margin` | OperatingIncome / Revenue x 100 | > 12 |
+| 7 | `asset_turnover` | Revenue / Assets | > 0.5 |
+| 8 | `interest_coverage` | OperatingIncome / abs(InterestExpense) | > 3 |
+| 9 | `earnings_stability` | positive years in the earnings history (value: the int count) | 8 or more, of at least 8 years |
+| 10 | `capital_allocation` | the `roe` result again | > 15 |
+
+Each formula is `pass`, `fail` or `unknown`:
+
+- A missing input, a zero denominator, or fewer than 8 earnings years gives
+  `unknown` with value None. A missing ShortTermInvestments makes `cash_test`
+  `unknown` (missing data does not pass).
+- Equity at or below 0 makes `debt_to_equity`, `roe` and `capital_allocation`
+  `fail` with value None (the old float code passed D/E on negative equity).
+
+The **score** is the number of `pass` results (0 to 10). A candidate passes when
+its score is 5 or more; `unknown` and `fail` both count as not passing.
+
+### `detail` and reasons
+`QualityResult.detail`, stored in the scan report:
+
+```python
+{"score": 7, "unknown": 0, "reason": None, "cik": "0000320193", "period_end": "2025-09-27",
+ "formulas": [{"key": "cash_test", "status": "fail", "value": Decimal("0.3000")},
+              ...,  # 10 in the order above
+              {"key": "capital_allocation", "status": "pass", "value": Decimal("158.3333")}]}
+```
+
+`unknown` counts the `unknown` formulas. When the SEC lookup gives a reason
+instead of facts, `score` is 0, `unknown` 10, `period_end` None, every formula
+`unknown` with value None, `cik` the CIK when one was found, and `reason` one of:
+
+- `no_user_agent`: `SEC_USER_AGENT` is empty, so no request is made. The
+  strategy then buys nothing;
+- `no_cik`: the symbol is not in the SEC ticker map;
+- `no_facts`: the SEC has no companyfacts for the CIK (HTTP 404);
+- `sec_error`: a request or reply failed, or the SEC rate-limited or blocked us.
+
+### Old-code defects fixed
+The port fixes the old SEC client, which would have made most S&P 500
+candidates `unknown`: the CIK comes from the SEC ticker map (dots become
+dashes: `BRK.B` is `BRK-B`) instead of 33 hard-coded tickers and an invalid URL;
+the concept names are the real us-gaap ones (`AssetsCurrent`,
+`LiabilitiesCurrent`, `PaymentsToAcquirePropertyPlantAndEquipment`, the
+operating cash flow and ASC 606 revenue concepts); earnings are one value per
+fiscal year end instead of 10 entries by `fy` with duplicates; flows must be
+annual durations, not any duration in a 10-K; and HTTP 429 stops the lookup
+instead of retrying without limit. The old app's ranking (`screening.py`) is
+not used.
 
 ## Exits
 `exits` looks at each held stock (in ledger order, by symbol), with one
@@ -142,12 +249,15 @@ Scan (values as decoded by `Runner.run_report`):
  "position_size": Decimal("20000.00"), "counts": {"no_data": 2, "not_oversold": 500},
  "candidates": [{"rank": 1, "symbol": "AAPL", "williams_r": Decimal("-95.5000"),
                  "williams_r_ema": Decimal("-90.1234"), "trend_confirmed": True,
-                 "close": Decimal("104.50"), "quality": {"passed": True, "detail": None},
+                 "close": Decimal("104.50"),
+                 "quality": {"passed": True, "detail": {"score": 7, "unknown": 0, "reason": None,
+                                                         "cik": "0000320193", "period_end": "2025-09-27",
+                                                         "formulas": [...]}},
                  "outcome": "buy"}]}
 ```
 
 `williams_r_ema` may be None. `quality` is None for an `already_held`
-candidate. `free_slots` and `cash` are before buying.
+candidate; its `detail` is described in "Quality filter (S09)". `free_slots` and `cash` are before buying.
 
 Exits:
 

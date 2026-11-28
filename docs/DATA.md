@@ -69,6 +69,41 @@ Found by `scripts/check_data.py` on 2026-11-27 with the owner's keys:
   other non-2xx status raises `MarketDataError` with the status and path. HTTP
   calls time out after 30 seconds.
 
+## SEC EDGAR
+The oversold strategy's quality filter (`docs/OVERSOLD.md` "Quality filter
+(S09)") reads company fundamentals from SEC EDGAR through `marketdata/sec.py`,
+the only code that talks to the SEC. It is used only by the weekly scan.
+
+- Endpoints, GET only:
+  `https://www.sec.gov/files/company_tickers.json` (ticker to CIK map) and
+  `https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json` (10-digit,
+  zero-padded CIK). A symbol is looked up uppercased with `.` replaced by `-`
+  (`BRK.B` is `BRK-B` in the map).
+- `SEC_USER_AGENT` in `.env` (via `config.py`) is the contact the SEC asks for,
+  a name and an email, for example `Market2027 admin@example.com`. It is sent
+  as the `User-Agent` header, with `Accept-Encoding: gzip, deflate` and a 30 s
+  timeout. It is optional: when empty, no request is made and every symbol is
+  `no_user_agent`, so the oversold strategy buys nothing.
+- Spacing: one client never starts two requests less than 0.1 s apart (10 per
+  second at most, the SEC fair-access limit).
+- No retry. HTTP 429 or 403 means rate-limited or blocked: that symbol and every
+  later symbol of the same lookup get `sec_error`, with no further request. Any
+  other non-2xx status (except a companyfacts 404), a network error or a reply
+  that is not JSON of the expected shape gives `sec_error` for that symbol only,
+  logs a warning on the `marketdata.sec` logger and goes on. If the ticker map
+  fails, every symbol is `sec_error`. Lookups never raise for these.
+- Cache: the SQLite file `data/sec_cache.db` (table `sec_cache`, created with
+  its folder on the first write), separate from the season database. It holds
+  the ticker map and, per CIK, only the `units.USD` entries of the concepts the
+  formulas use (not the multi-megabyte reply). An entry is fresh for 7 days
+  from its `fetched_at` (UTC); an expired one is fetched again and replaced. A
+  companyfacts 404 is cached as `no_facts` for 7 days; errors are never cached.
+  Symbols sharing a CIK (`GOOG`, `GOOGL`) share one entry and one request. A
+  weekly scan needs at most about 1 + 60 requests. Dry runs may write the cache:
+  it is public SEC data, not ledger or state.
+- Reasons: `no_user_agent`, `no_cik` (not in the map), `no_facts` (HTTP 404) and
+  `sec_error`.
+
 ## Calendar
 `marketdata/calendar.py` is a static table of NYSE holidays and early closes
 for **2026 and 2027 only**, written from NYSE rules (not fetched from Alpaca,
