@@ -99,7 +99,8 @@ def test_context_fields(db, clock):
 
 def test_account_is_read_only_and_own_only():
     public = {n for n in dir(Account) if not n.startswith("_")}
-    assert public == {"cash", "starting_cash", "positions", "orders", "fills", "slippage_bps"}
+    assert public == {"cash", "starting_cash", "positions", "orders", "fills", "slippage_bps",
+                      "stale_quote_seconds"}
 
 
 def test_account_reads_own_competitor(db, clock):
