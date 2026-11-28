@@ -429,7 +429,6 @@ Statuses:
 How the `congress` strategy uses these is in docs/AI-DECISIONS.md "Congress
 mirror strategy".
 
-
 - "Published since the last processed one": `filings.first_seen_at` is when
   this app first saw a filing, never changed afterwards, so acting only on
   filings first seen after the last processed one never backdates (PLAN §3
