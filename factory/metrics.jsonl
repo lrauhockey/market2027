@@ -12,3 +12,4 @@
 {"job":"009-ai-stock-portfolios","date":"2026-11-27","runtime":"claude-code","ended":"needs-human","rounds":1,"resumes":0,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":0},"escalated":true,"blocked":false,"applied":[]}
 {"job":"010-trailing-stop-strategy","date":"2026-11-28","runtime":"claude-code","ended":"needs-human","rounds":1,"resumes":0,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":0},"escalated":true,"blocked":false,"applied":[]}
 {"job":"011-oversold-strategy","date":"2026-11-28","runtime":"claude-code","ended":"needs-human","rounds":1,"resumes":0,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":0},"escalated":true,"blocked":false,"applied":[]}
+{"job":"012-buffett-quality-filter","date":"2026-11-28","runtime":"claude-code","ended":"merged","rounds":2,"resumes":1,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":1},"escalated":false,"blocked":false,"applied":[]}
