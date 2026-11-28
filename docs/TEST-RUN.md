@@ -89,6 +89,12 @@ only, created when missing, so no reset is needed. Once the worker restarts it
 takes the 16:00 ET snapshots; the snapshots of the time before it restarted
 (since the test season started) are recorded `missed`, never valued later.
 
+The update that adds the leaderboard pages (S06) needs no reset either: the
+pages only read, and the trailing stop's new `checks` report is a row in the
+existing `run_reports` table. After `ops.py start` the leaderboard is at
+`http://127.0.0.1:5080/` and each competitor's page is linked from it (see
+`docs/LEADERBOARD.md`).
+
 The update that adds the oversold quality filter (S09) needs `SEC_USER_AGENT`
 in the clone's `.env`: add it before the `ops.py start` line above. Until it is
 set, the oversold competitor buys nothing, because every candidate is

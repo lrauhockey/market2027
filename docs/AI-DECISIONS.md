@@ -369,6 +369,14 @@ The model only picks a symbol; fixed rules decide every add and exit.
   add** is not placed and not marked done: the position holds at that check and
   the rule is evaluated again at the next one. Sells come first, then buys; each
   pending key uses the order's final index in that list.
+- **`checks` report**: a `checks` run that returns at least one order stores
+  `{"kind": "checks", "orders": [{"seq": 0, "symbol": "AAPL", "reason":
+  "stop_loss"}, ...]}` with `RunContext.report`: one entry per returned order,
+  `seq` its final index (the same index the pending keys use) and `reason` the
+  `rules.Step.reason` that made it (`hard_exit`, `trailing_stop`, `stop_loss`,
+  `add_20` or `add_15`). A run with no order stores no report. Dry runs store
+  it too. The competitor page shows it as the trade's reason
+  (`docs/LEADERBOARD.md`); fills from before this report show `—`.
 - The strategy never places an order or touches the database itself; the
   runner and ledger do. Manual runs (`scripts/run_strategy.py trailing-stop
   --dry-run ...`) are dry runs: a dry `pick` still calls the model, and no

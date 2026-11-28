@@ -57,7 +57,10 @@ never appear in the ledger.
   way, so `Decimal` round-trips exactly; anything else, a float included,
   raises `TypeError` at the call. The report is saved with the run's orders, in
   dry and real runs, and only when `run` returns a valid result. The oversold
-  strategy reports each scan and exits run this way (see `docs/OVERSOLD.md`).
+  strategy reports each scan and exits run this way (see `docs/OVERSOLD.md`), and
+  the trailing stop each `checks` run that orders, with each order's rule reason
+  (see `docs/AI-DECISIONS.md`). The competitor pages read them
+  (`docs/LEADERBOARD.md`).
 
 Register a strategy in `strategies/__init__.py`: `IMPLEMENTATIONS` maps the
 competitor id to a class or zero-argument factory. Each strategy lives in
