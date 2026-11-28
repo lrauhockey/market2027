@@ -82,20 +82,27 @@ the only code that talks to the SEC. It is used only by the weekly scan.
 - `SEC_USER_AGENT` in `.env` (via `config.py`) is the contact the SEC asks for,
   a name and an email, for example `Market2027 admin@example.com`. It is sent
   as the `User-Agent` header, with `Accept-Encoding: gzip, deflate` and a 30 s
-  timeout. It is optional: when empty, no request is made and every symbol is
-  `no_user_agent`, so the oversold strategy buys nothing.
+  timeout; redirects are not followed (a 3xx is `sec_error`). It is optional:
+  when empty, no request is made, a warning is logged on each lookup and every
+  symbol is `no_user_agent`, so the oversold strategy buys nothing.
 - Spacing: one client never starts two requests less than 0.1 s apart (10 per
   second at most, the SEC fair-access limit).
 - No retry. HTTP 429 or 403 means rate-limited or blocked: that symbol and every
   later symbol of the same lookup get `sec_error`, with no further request. Any
   other non-2xx status (except a companyfacts 404), a network error or a reply
   that is not JSON of the expected shape gives `sec_error` for that symbol only,
-  logs a warning on the `marketdata.sec` logger and goes on. If the ticker map
-  fails, every symbol is `sec_error`. Lookups never raise for these.
+  logs a warning on the `marketdata.sec` logger and goes on; another symbol with
+  the same CIK in that lookup gets the same `sec_error` with no new request. The
+  expected shape is an object with a `facts` object for companyfacts (a missing
+  `us-gaap` inside it means no concepts), and a non-empty object of
+  `{ticker, cik_str}` rows for the ticker map. If the ticker map fails, every
+  symbol is `sec_error`. Lookups never raise for these.
 - Cache: the SQLite file `data/sec_cache.db` (table `sec_cache`, created with
-  its folder on the first write), separate from the season database. It holds
+  its folder on the first write; a file without the table reads as an empty
+  cache), separate from the season database. It holds
   the ticker map and, per CIK, only the `units.USD` entries of the concepts the
-  formulas use (not the multi-megabyte reply). An entry is fresh for 7 days
+  formulas use (not the multi-megabyte reply). An entry whose `val` has an
+  adjusted exponent beyond +-30 (absurd for a US dollar amount) is dropped. An entry is fresh for 7 days
   from its `fetched_at` (UTC); an expired one is fetched again and replaced. A
   companyfacts 404 is cached as `no_facts` for 7 days; errors are never cached.
   Symbols sharing a CIK (`GOOG`, `GOOGL`) share one entry and one request. A

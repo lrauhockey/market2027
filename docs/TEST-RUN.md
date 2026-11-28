@@ -90,8 +90,10 @@ takes the 16:00 ET snapshots; the snapshots of the time before it restarted
 (since the test season started) are recorded `missed`, never valued later.
 
 The update that adds the oversold quality filter (S09) needs `SEC_USER_AGENT`
-in the clone's `.env` before `ops.py start`: until it is set, the oversold
-competitor buys nothing, because every candidate is `no_user_agent`. No reset is
+in the clone's `.env`: add it before the `ops.py start` line above. Until it is
+set, the oversold competitor buys nothing, because every candidate is
+`no_user_agent`. The value is read when the worker starts, so adding it later
+needs `ops.py stop` and `ops.py start` again. No reset is
 needed: the SEC cache is its own file, `data/sec_cache.db`, created on the first
 scan.
 

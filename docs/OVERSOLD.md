@@ -136,7 +136,8 @@ Each input is read from the us-gaap `units.USD` entries of its concepts:
 | CapEx | `PaymentsToAcquirePropertyPlantAndEquipment` |
 
 An entry is **annual** when its `form` is `10-K` or `10-K/A`, its `val` is an
-int or a finite number (never a bool), and it is an instant (no `start`) or a
+int or a finite number (never a bool; one with an exponent beyond +-30 is
+dropped as absurd), and it is an instant (no `start`) or a
 duration of 350 to 380 days (`end - start`, inclusive). A quarterly duration
 inside a 10-K is not annual. When several annual entries share an `end`, the one
 with the latest `filed` wins (a restatement), and on a tie the later one in the
