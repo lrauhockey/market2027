@@ -1,13 +1,14 @@
-"""Runs strategies and records every run, its orders and its error.
+"""Runs strategies and records every run, its orders, its report and its error.
 
-Tables `runs`, `run_orders`, `run_rejections` and `strategy_state` sit in the season database,
-created with CREATE TABLE IF NOT EXISTS; the ledger's user_version is left
-alone. No connection is shared between threads: each call opens its own, and
+Tables `runs`, `run_orders`, `run_rejections`, `run_reports` and `strategy_state`
+sit in the season database, created with CREATE TABLE IF NOT EXISTS; the
+ledger's user_version is left alone. No connection is shared between threads: each call opens its own, and
 each executed run opens its own Ledger. A strategy never runs twice at once:
 the runner holds an exclusive flock on `<db_path>.locks/<competitor_id>.lock`
 for the whole run.
 """
 import fcntl
+import json
 import logging
 import os
 from contextlib import closing
@@ -19,7 +20,14 @@ from pathlib import Path
 from engine import ledger
 from engine.ledger import Ledger, OrderRequest, connect
 from engine.schedule import slots
-from engine.strategy import STATE_SCHEMA, Account, Order, RunContext, StateStore
+from engine.strategy import (
+    STATE_SCHEMA,
+    Account,
+    Order,
+    RunContext,
+    StateStore,
+    _decode,
+)
 from marketdata.base import MarketDataError
 
 logger = logging.getLogger("runner")
@@ -73,6 +81,12 @@ SCHEMA = (
         reason TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS run_reports (
+        run_id INTEGER PRIMARY KEY REFERENCES runs(id),
+        report TEXT NOT NULL
+    )
+    """,
     STATE_SCHEMA,
 )
 
@@ -84,6 +98,7 @@ class RunResult:
     orders: tuple = ()  # run_orders rows as dicts, by seq
     error: str | None = None
     rejections: tuple = ()  # run_rejections rows as dicts, by seq
+    report: object = None  # the run's decoded report, or None
 
 
 def error_text(exc):
@@ -301,7 +316,7 @@ class Runner:
             finally:
                 os.close(lock)
         return RunResult(run_id, status, tuple(self.run_orders(run_id)), error,
-                         tuple(self.run_rejections(run_id)))
+                         tuple(self.run_rejections(run_id)), self.run_report(run_id))
 
     def _run_strategy(self, strategy, schedule_name, slot_at, dry_run, run_id):
         """Returns (status, error)."""
@@ -328,6 +343,8 @@ class Runner:
                         state.write()
                     self._record_orders(conn, run_id, orders, "dry_run" if dry_run else "not_submitted")
                     self._record_rejections(conn, run_id, context.rejections)
+                    for text in context.reports:
+                        conn.execute("INSERT INTO run_reports (run_id, report) VALUES (?, ?)", (run_id, text))
                 if dry_run:
                     return "ok", None
                 return self._submit(conn, led, competitor_id, run_id, orders)
@@ -409,6 +426,28 @@ class Runner:
     def run_rejections(self, run_id):
         """A run's refused decision items as dicts, by seq. `item` is the JSON text."""
         return self._dicts("SELECT * FROM run_rejections WHERE run_id = ? ORDER BY seq, id", [run_id])
+
+    def run_report(self, run_id):
+        """A run's decoded report, or None when it has none."""
+        rows = self._dicts("SELECT report FROM run_reports WHERE run_id = ?", [run_id])
+        return _decode(json.loads(rows[0]["report"])) if rows else None
+
+    def latest_report(self, competitor_id, schedule_name):
+        """(run row as a dict, decoded report) of the newest real run with a report, or None.
+
+        Dry runs are left out, so the result is always a run that could trade.
+        """
+        rows = self._dicts(
+            "SELECT runs.*, run_reports.report AS report_text FROM runs"
+            " JOIN run_reports ON run_reports.run_id = runs.id"
+            " WHERE runs.competitor_id = ? AND runs.schedule = ? AND runs.dry_run = 0"
+            " ORDER BY runs.id DESC LIMIT 1",
+            [competitor_id, schedule_name],
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return row, _decode(json.loads(row.pop("report_text")))
 
     def last_slot_at(self, competitor_id, schedule_name):
         """The latest slot recorded for a competitor and schedule (any status), or None."""

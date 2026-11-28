@@ -88,7 +88,7 @@ def test_context_fields(db, clock):
     [ctx] = s.calls
     assert {f.name for f in fields(RunContext)} == {
         "competitor_id", "run_id", "schedule", "slot_at", "dry_run", "clock", "market_data",
-        "account", "state", "llm", "rejections"}
+        "account", "state", "llm", "rejections", "reports"}
     assert ctx.llm is None and ctx.rejections == [] and result.rejections == ()
     assert ctx.competitor_id == A and ctx.run_id == result.run_id and ctx.schedule == "d"
     assert ctx.slot_at == SLOT and ctx.dry_run is False
@@ -902,3 +902,106 @@ def test_rejections_table_keeps_user_version(db, clock):
     names = {r[0] for r in rows(db, "SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "run_rejections" in names
     assert rows(db, "PRAGMA user_version") == [(1,)]
+
+
+# ---- run reports ----
+
+TABLES_AND_STATE = ("cash", "positions", "orders", "fills", "cash_journal", "strategy_state")
+REPORT = {"kind": "scan", "cash": Decimal("100000.00"), "rows": [{"r": Decimal("-80.0001"), "ok": True}, None]}
+
+
+def report_and(value, orders=(), then=None):
+    def action(ctx):
+        ctx.report({"replaced": 1})
+        ctx.report(value)
+        if then is not None:
+            raise then
+        return list(orders)
+    return action
+
+
+def test_report_is_stored_with_the_run_and_read_back_exactly(db, clock):
+    runner = make_runner(db, [FakeStrategy(A, action=report_and(REPORT, [BUY]))], clock)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "ok" and result.orders[0]["status"] == "filled"
+    assert result.report == REPORT == runner.run_report(result.run_id)
+    assert result.report["rows"][0]["r"].as_tuple() == Decimal("-80.0001").as_tuple()
+    assert rows(db, "SELECT COUNT(*) FROM run_reports") == [(1,)]
+
+
+def test_run_without_a_report_has_none(db, clock):
+    runner = make_runner(db, [FakeStrategy(A)], clock)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.report is None and runner.run_report(result.run_id) is None
+    assert runner.latest_report(A, "d") is None
+
+
+def test_latest_report_is_the_newest_real_run_and_ignores_dry_runs(db, clock):
+    reports = iter([{"n": 1}, {"n": 2}, {"n": 3}])
+    runner = make_runner(db, [FakeStrategy(A, schedules=TWO_SLOTS, action=lambda ctx: ctx.report(next(reports)) or [])],
+                         clock)
+    first = runner.run_slot(A, "d", EARLIER)
+    second = runner.run_slot(A, "d", SLOT)
+    dry = runner.run_now(A, "d")
+    assert dry.status == "ok" and dry.report == {"n": 3} and runner.run_report(dry.run_id) == {"n": 3}
+    run, report = runner.latest_report(A, "d")
+    assert report == {"n": 2} and run["id"] == second.run_id > first.run_id and run["dry_run"] == 0
+    assert run == runner.runs(A)[1]
+    assert runner.latest_report(A, "other") is None and runner.latest_report(B, "d") is None
+
+
+def test_dry_run_report_changes_no_ledger_or_state(db, clock):
+    runner = make_runner(db, [FakeStrategy(A, action=report_and(REPORT, [BUY]))], clock)
+    before = dump(db, TABLES_AND_STATE)
+    result = runner.run_now(A)
+    assert result.report == REPORT and result.orders[0]["status"] == "dry_run"
+    assert dump(db, TABLES_AND_STATE) == before
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("action", [report_and(REPORT, then=RuntimeError("boom")),
+                                    report_and(REPORT, orders=[object()])])
+def test_no_report_when_the_run_is_an_error(db, clock, action, dry_run):
+    runner = make_runner(db, [FakeStrategy(A, action=action)], clock)
+    result = runner.run_now(A) if dry_run else runner.run_slot(A, "d", SLOT)
+    assert result.status == "error" and result.report is None
+    assert rows(db, "SELECT COUNT(*) FROM run_reports") == [(0,)]
+    assert runner.latest_report(A, "d") is None
+
+
+@pytest.mark.parametrize("bad", [1.5, {"x": [1.5]}, {1: "a"}, object(), (1, 2)])
+def test_report_rejects_values_the_state_store_rejects(db, clock, bad):
+    caught = []
+
+    def action(ctx):
+        with pytest.raises(TypeError):
+            ctx.report(bad)
+        caught.append(True)
+        return []
+
+    runner = make_runner(db, [FakeStrategy(A, action=action)], clock)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "ok" and result.report is None and caught == [True]
+
+
+def test_float_report_makes_the_run_an_error(db, clock):
+    runner = make_runner(db, [FakeStrategy(A, action=lambda ctx: ctx.report(1.5))], clock)
+    result = runner.run_slot(A, "d", SLOT)
+    assert result.status == "error" and result.error.startswith("TypeError")
+    assert rows(db, "SELECT COUNT(*) FROM run_reports") == [(0,)]
+
+
+def test_reports_table_keeps_user_version(db, clock):
+    make_runner(db, [FakeStrategy(A)], clock)
+    names = {r[0] for r in rows(db, "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "run_reports" in names
+    assert rows(db, "PRAGMA user_version") == [(1,)]
+
+
+def test_missed_already_done_and_busy_have_no_report(db, clock):
+    runner = make_runner(db, [FakeStrategy(A, action=report_and(REPORT))], clock)
+    assert runner.run_slot(A, "d", SLOT).report == REPORT
+    assert runner.run_slot(A, "d", SLOT) == RunResult(None, "already_done")
+    clock.now = SLOT + timedelta(days=1, minutes=30)
+    missed = runner.run_slot(A, "d", SLOT + timedelta(days=1))
+    assert missed.status == "missed" and missed.report is None
