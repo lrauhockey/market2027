@@ -1,6 +1,7 @@
 """Strategy implementations: competitor id -> strategy class or zero-argument factory."""
 from strategies.ai_crypto import AICrypto
 from strategies.ai_stocks import AIStocks
+from strategies.congress import CongressMirror
 from strategies.example_spy import BuyHoldSpy
 from strategies.oversold import Oversold
 from strategies.trailing_stop import TrailingStop
@@ -15,4 +16,5 @@ IMPLEMENTATIONS = {
     "ai-nemotron-stocks": lambda: AIStocks("ai-nemotron-stocks", "nemotron"),
     "trailing-stop": TrailingStop,
     "oversold": Oversold,
+    "congress": CongressMirror,
 }

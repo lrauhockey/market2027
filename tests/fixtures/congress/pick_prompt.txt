@@ -1,0 +1,42 @@
+Decision time: Monday 2027-01-04 09:30 New York time (EST)
+
+## Task
+Choose one House member to follow for the coming month. The strategy mirrors only the followed member's disclosed stock and ETF trades.
+
+## Currently followed
+Rick Roe (TX07)
+
+## Rules
+- Choose exactly one member by the id in the list below. Only the listed members can be chosen: they are the most active by stock and ETF trades with a ticker in periodic transaction reports filed 2026-11-05 to 2027-01-04.
+- Every trading day at 09:35 New York time the engine reads the reports published since its last run and mirrors the followed member's trades. Disclosures are usually 2 to 7 weeks old when they are published.
+- A disclosed purchase buys $6,000.00 of the stock, in whole shares, whatever amount was disclosed. It is skipped when the stock is already held, has no recent price, or 10 positions are already held.
+- A disclosed sell closes our position.
+- Long only: nothing is sold short. No margin.
+- The engine sets every price; any price you send is ignored.
+- Each position is managed with fixed rules, checked every 5 minutes in market hours against the first entry price. Only the first rule that matches applies at each check:
+  - 25% or more below the entry: sell all.
+  - 20% or more below the entry: buy $2,400.00 more (once).
+  - 15% or more below the entry: buy $1,500.00 more (once).
+  - 10% or more below the entry, with no add made: sell all.
+  - 10% or more above the entry: start trailing 5% below the highest price seen, and sell all when the price falls to that trail. While trailing, only the trail and the 25% exit apply.
+- Changing the followed member keeps every current position, still managed by these rules.
+- You cannot change these rules.
+
+## Members you can choose
+Each member shows their filings in that period, their stock and ETF trades, and up to 15 newest trades (traded date, ticker, purchase or sale, disclosed amount range).
+
+P1: Jane Doe (CA01)
+  filings: 1 parsed, 1 paper; stock trades: 1 purchases, 1 sales; newest filing 2026-12-20
+  newest trades:
+  - 2026-12-04 MSFT sale over $1,000,000
+  - 2026-12-03 AAPL purchase $1,001-$15,000
+
+P2: Rick Roe (TX07)
+  filings: 1 parsed, 0 paper; stock trades: 0 purchases, 1 sales; newest filing 2026-12-22
+  newest trades:
+  - 2026-12-10 NVDA sale $1,001-$15,000
+
+## Reply format
+Reply with one JSON object and nothing else:
+{"member": "P3", "reason": "one sentence"}
+"member" is one id from the list above, such as P1.
