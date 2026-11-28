@@ -303,9 +303,11 @@ The model only picks a symbol; fixed rules decide every add and exit.
   now and, if still at or below -15% at the next check (5 minutes later), the
   -15% add then. A gap to -25% or below sells all, with no add. With an add
   done, -10% no longer sells.
-- **`check` is the reusable piece for S15**: the congress mirror reuses the same
-  ladder and trailing rules with adds of 25% and 40% of its initial buy, by
-  passing its own `add_15` and `add_20`.
+- **Shared with the congress mirror**: `check` is used unchanged with the
+  congress add sizes, and the module functions `reconcile(context)` and
+  `ladder_checks(context, ladders, mine, add_15, add_20, closing=())` (the
+  reconciliation and the checks loop below) are called by both strategies
+  ("Congress mirror strategy").
 - **`pick` run**: reconciles (below); with 3 or more stock positions returns no
   order with no model or market data call; with cash below the initial size
   returns no order with no model call; reads one `latest_quotes` call for the
@@ -381,3 +383,189 @@ The model only picks a symbol; fixed rules decide every add and exit.
   runner and ledger do. Manual runs (`scripts/run_strategy.py trailing-stop
   --dry-run ...`) are dry runs: a dry `pick` still calls the model, and no
   state is saved.
+
+## Congress mirror strategy
+`strategies/congress/` (`CongressMirror`), registered in
+`strategies/__init__.py` as `congress` (PLAN section 4, "Congress mirror"). The
+model only chooses which House member to follow; fixed rules decide every buy,
+add and exit. Data comes from `marketdata/congress/` (`docs/CONGRESS-DATA.md`).
+
+- **Competitor and slot**: `congress`, model slot `picker` (`config/models.toml`,
+  Claude, D7), no backup: an invalid reply means exactly two attempts.
+  `CongressMirror(source=None, store=None)`: `source` is a `DisclosureSource`
+  (default `HouseClerkSource()`), `store` a `CongressStore` (default
+  `data/congress.db`). Constructing it makes no request and creates no file;
+  tests inject a fake source and a temporary store.
+- **Schedules**, in this order: `pick`, `monthly("pick", time(9, 30))`: the
+  first trading day of each month at 09:30 New York; `mirror`,
+  `market_days("mirror", time(9, 35))`: every trading day at 09:35; `checks`,
+  `market_interval("checks", 5)`: 09:30 to 15:55 every 5 minutes (as the
+  trailing stop). On the first trading day of a month the worker runs pick
+  09:30, checks 09:30, mirror 09:35, then checks 09:35 (time order, then
+  schedule order).
+- **Sizes** (constants at the top of `strategies/congress/__init__.py`): the
+  buy is 6% of `account.starting_cash()` (`INITIAL`), the adds 25% (`ADD_15`)
+  and 40% (`ADD_20`) of that buy, each rounded down to cents: $6,000, $1,500
+  and $2,400 with $100,000. At most 10 stock positions (`MAX_POSITIONS`). Asset
+  class `stock`, whole shares. Season values come only from the account view:
+  `starting_cash()`, `slippage_bps("stock")` and `stale_quote_seconds("stock")`.
+- **Member**: `(source, state_district, last_name)` from the `filings` table.
+  Two filings with that key are the same member whatever their first name or
+  suffix spelling; the display name is the first name, last name and suffix of
+  the member's newest filing.
+- **Candidates** for a pick at New York date D and clock time now: members
+  with at least one `parsed` filing whose `filing_date` is in
+  `[D - 60 days, D]` and whose `first_seen_at <= now`. Activity is the number
+  of transactions in those parsed filings with `asset_type` `ST` or `EF` and a
+  ticker; members with 0 (paper-only filers, members with no stock rows) are
+  not candidates. Ranked by activity, then parsed filing count (both
+  descending), then the newest `filing_date` of any of the member's filings in
+  the window (descending), then `state_district`, then `last_name`; the top 10
+  (`CANDIDATES`) get ids `P1`..`P10` in rank order.
+- **Pick** (in the `pick` run, and in the mirror catch-up below): one
+  `import_disclosures(source, store, clock())`, then the candidates. With none,
+  no model call and the followed member stays. Otherwise
+  `context.llm.complete_json("picker", system, prompt, validate,
+  competitor_id=..., run_id=...)`.
+- **Prompt files**: `strategies/congress/system.txt` and `prompt.txt`, filled
+  with `prompt_text.fill`. The prompt holds the decision time (`slot_at` in New
+  York; the clock for a manual run), the followed member's name and district
+  (or "none"), the window dates, the mirror rules with their numbers (the buy
+  in dollars, 10 positions, "a disclosed sell closes our position",
+  disclosures are usually 2 to 7 weeks old, long only, the engine sets the
+  price, the ladder thresholds from `rules` and the add dollars, changing
+  member keeps positions), and for each candidate its id, name, district,
+  parsed and paper filing counts in the window, purchase and sale counts of its
+  stock rows (a partial sale counts as a sale), newest filing date and its 15
+  newest mirrorable trades (traded date, ticker, `purchase` or `sale`, amount
+  range such as `$1,001-$15,000` or `over $1,000,000`), then the reply format.
+  It holds no competitor id, slot or model name (the word "congress" does not
+  appear); identical inputs give byte-identical text
+  (`tests/fixtures/congress/pick_prompt.txt`).
+- **Reply format**: `{"member": "P3", "reason": "one sentence"}`. `validate`
+  accepts only a JSON object whose `member` is a str that, after
+  `strip().upper()`, is a listed id; other fields are ignored. Each refused
+  reply is recorded with `RunContext.reject` (seq 0, then 1):
+
+  | Reason | Reply |
+  | --- | --- |
+  | `invalid_pick` | not an object, or `member` missing or not a str |
+  | `unknown_member` | a str that is not a listed id |
+
+  Both refused (`InvalidReplyError`): the member is unchanged. A valid reply
+  saves the followed member (key, display name and the model's `reason` when it
+  is a str, else null) and `pick_month`, the New York `YYYY-MM` of the
+  decision time.
+- **`pick` run**: always attempts a pick and stores a report
+  `{"kind": "pick", "decision_time", "import", "candidates": [{"id", "member":
+  {"source", "state_district", "last_name"}, "name", "activity"}], "outcome",
+  "previous", "member"}` with outcome `picked`, `unchanged` (the followed
+  member chosen again), `refused` or `no_candidates`. `import` is the
+  `ImportSummary` (`new_filings` by status, `new_transactions`, `conflicts`,
+  `fetched`, `errors`, `blocked`). With no LLM client or any other `LLMError`
+  the run is `error` and nothing is saved.
+- **Catch-up pick**: a `mirror` run whose `pick_month` is not the current New
+  York month first attempts a pick the same way. There a missing LLM client
+  (`NoLLMClient`) or any `LLMError` is caught: the mirror report's `pick` gets
+  outcome `error` and the exception type name (never its text), and the mirror
+  goes on with the current member. `pick_month` is set only by a valid reply,
+  so a missed, failed or refused monthly pick is tried again by every
+  following mirror run of the month, and the first month gets a member on the
+  first mirror run. A store error in the pick makes the run `error`.
+- **Changing member** keeps every position, ladder, pending order and the
+  closing list. Only the new member's disclosures are mirrored from then on;
+  the old member's later sells close nothing, and the ladder keeps managing
+  every position.
+- **`mirror` run**: reconciles (as the trailing stop, same state keys); drops
+  closing-list symbols no longer held; runs the catch-up pick if needed. With
+  no followed member it returns no order, imports nothing, processes no filing
+  and reports outcome `no_member`. Otherwise it runs one
+  `import_disclosures(...)` with `clock()` and processes filings.
+- **Which filings**: state `processed` is the set of `(source, doc_id)` already
+  considered (any status, any member). A run considers every stored filing not
+  in it with `first_seen_at <= now`; of these, the followed member's filings
+  with `filing_date` in `[D - 45 days, D]` (D the New York date of the run) are
+  acted on, in (filing date, doc id) order; every considered filing is then
+  added to `processed` when the run's state is saved. So the season's first run
+  acts on exactly the previous 45 days, and later runs only on filings first
+  seen since. A filing never acts twice; one first seen in a dry run is still
+  new to the next real run. A new member's filings first seen while someone
+  else was followed are already processed and are not acted on.
+- **Which rows**: each row of an acted-on `parsed` filing gets the first
+  matching outcome (paper and parse_error filings are listed in the report's
+  `filings` with their status and give no rows):
+
+  | # | Condition | Outcome |
+  | --- | --- | --- |
+  | 1 | `transaction_type` `exchange` | `exchange` |
+  | 2 | `asset_type` `OP` | `option` |
+  | 3 | `asset_type` `BA` (bank, money market and CD accounts) | `cash_fund` |
+  | 4 | `asset_type` not `ST` or `EF` | `not_stock` |
+  | 5 | no ticker | `no_ticker` |
+  | 6 | trade key (member key, ticker, side, traded date) processed in an earlier run or by an earlier row of this run | `duplicate` |
+  | 7 | a later row of the same ticker in this run decides | `superseded` |
+  | 8 | the deciding row (latest traded date, then filing date, doc id, row number) | buy or sell below |
+
+  Side is `buy` for `purchase` and `sell` for `sale` and `partial_sale`. Every
+  row past rule 6 records its trade key, whatever its final outcome; state
+  `trades` keeps them and is never pruned. So an amendment that repeats a
+  processed trade is `duplicate`, also after the position was sold, and two
+  real same-day trades of one ticker by one member mirror once. Every owner
+  (member, spouse, joint, dependent child) is mirrored.
+- **Buy** (deciding purchase), first failure wins: `already_held` (no add:
+  adds come only from the ladder); `no_data` (no usable quote,
+  `decisions.usable_price`, or a ticker that is not a possible US stock symbol:
+  letters with an optional `.` class suffix, so `BRK.B` is asked for and
+  `BRK-B` or `9988` are not); `stale_quote` (older than the stale limit,
+  `decisions.fresh_symbols`); `position_limit` (held stock positions plus
+  buys accepted earlier in this run >= 10; sells in this run free no slot);
+  `cash` (cash minus earlier accepted buys < the buy; sell proceeds not
+  counted); `too_expensive` (floor(buy / (price x (1 + slippage))) < 1);
+  otherwise `buy`: a notional buy of the initial size with a pending `entry`
+  keyed by its final order index, so the ladder's entry price is its fill
+  price.
+- **Sell** (deciding sale or partial sale): `not_held` when no stock of it is
+  held. Otherwise the symbol joins the closing list (`closing` in state) and,
+  with a fresh usable quote, is sold whole in this run (`sell`); without one
+  it is left for the checks runs (`closing`). A partial sale closes the whole
+  position.
+- **Market data**: one `latest_quotes` call per mirror run for the deciding
+  buys not held and the held stocks to sell, leaving out tickers that are not
+  possible US stock symbols (Alpaca fails the whole call on an invalid symbol);
+  none when there are none. Quote age is measured with the clock read after
+  that call, not the run's start, since the import before it can take minutes. A
+  `MarketDataError` or store error makes the run `error`: nothing is
+  submitted and no state is saved, so the next run processes the same filings
+  again. A source outage (`ImportSummary` errors or `blocked`) never fails the
+  run: it goes on with what is stored, and a filing whose PDF failed is acted
+  on when a later import stores it (if still within 45 days). Orders: sells
+  first, then buys, each in row order; at most one order per symbol.
+- **`checks` run**: reconciles, drops closing-list symbols no longer held, and
+  with no stock held returns no order with no market data call. Otherwise it
+  runs the trailing stop's checks loop (`ladder_checks`, `rules.check`
+  unchanged, with the congress add dollars) on every held stock, adopted or
+  mirrored, with one change: a held stock on the closing list with a fresh
+  usable quote is sold whole with reason `disclosed_sale` instead of its
+  ladder step (one order per symbol). Its report is the trailing stop's
+  `{"kind": "checks", "orders": [...]}`, so the competitor page shows the
+  reasons.
+- **State** (`context.state`): `ladders` and `pending` (as the trailing
+  stop), `member` (`{"source", "state_district", "last_name", "name",
+  "reason"}`), `pick_month`, `processed` (`[[source, doc_id], ...]`), `trades`
+  (`[[source, state_district, last_name, ticker, side, traded date], ...]`) and
+  `closing` (symbols).
+- **`mirror` report**: every mirror run stores `{"kind": "mirror",
+  "decision_time", "member", "outcome"}` (`mirrored` or `no_member`), plus
+  `pick` (the catch-up pick's report) when one ran, and when a member is
+  followed `import`, `considered`, `acted_on`, `filings` (`doc_id`,
+  `filing_date`, `status` of each acted-on filing), `rows` (each row's
+  `doc_id`, `row_number`, `owner`, `ticker`, `asset_type`,
+  `transaction_type`, `traded`, `amount_low`, `amount_high`, `filing_status`
+  and `outcome`) and `orders: [{"seq", "symbol", "reason"}]` with reason
+  `mirror_buy` or `mirror_sell`. Dates are ISO strings. The competitor page
+  does not read it: mirror fills show `—`.
+- The strategy never places an order, touches the season database or writes
+  state itself; the runner and ledger do. Manual runs
+  (`scripts/run_strategy.py congress --dry-run ...`) are dry runs: a dry `pick`
+  or `mirror` may import into the congress store and call the model, and no
+  state is saved, so the filings it saw are still new to the next real run.

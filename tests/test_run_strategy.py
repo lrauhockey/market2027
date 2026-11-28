@@ -130,7 +130,7 @@ def test_not_implemented_with_real_runner(tmp_path):
     db = make_db(tmp_path)
     clock = FakeClock(datetime(2027, 1, 4, 9, 40, tzinfo=NEW_YORK))
     runner = Runner(db, SEASON, build_registry(SEASON), FreshQuotes(clock), clock)
-    code, out = run(runner, "congress", "--dry-run")
+    code, out = run(runner, "wheel", "--dry-run")
     assert code == 2
     assert "not implemented" in out[0]
     assert runner.runs() == []

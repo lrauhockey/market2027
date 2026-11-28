@@ -58,8 +58,9 @@ never appear in the ledger.
   raises `TypeError` at the call. The report is saved with the run's orders, in
   dry and real runs, and only when `run` returns a valid result. The oversold
   strategy reports each scan and exits run this way (see `docs/OVERSOLD.md`), and
-  the trailing stop each `checks` run that orders, with each order's rule reason
-  (see `docs/AI-DECISIONS.md`). The competitor pages read them
+  the trailing stop each `checks` run that orders, with each order's rule reason,
+  and the congress mirror each `pick` and `mirror` run and each `checks` run that
+  orders (see `docs/AI-DECISIONS.md`). The competitor pages read them
   (`docs/LEADERBOARD.md`).
 
 Register a strategy in `strategies/__init__.py`: `IMPLEMENTATIONS` maps the

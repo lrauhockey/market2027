@@ -59,31 +59,8 @@ class TrailingStop(Strategy):
         return tuple((starting_cash * f).quantize(CENT, ROUND_DOWN) for f in (INITIAL, ADD_15, ADD_20))
 
     def reconcile(self, context):
-        """Apply filled pending orders, drop ladders no longer held, adopt unmanaged holdings.
-
-        Returns (ladders, held stock positions). Saves both state keys, `pending` cleared.
-        """
-        account = context.account
-        ladders = context.state.get("ladders", {})
-        pending = context.state.get("pending", [])
-        if pending:
-            orders = {o["order_key"]: o for o in account.orders()}
-            prices = {f["order_id"]: f["price"] for f in account.fills()}
-            for item in pending:
-                order = orders.get(item["order_key"])
-                if (order is None or order["status"] != "filled" or order["asset_class"] != ASSET_CLASS
-                        or order["side"] != "buy" or order["symbol"] != item["symbol"]):
-                    continue
-                symbol = item["symbol"]
-                if item["kind"] == "entry":
-                    ladders[symbol] = _ladder(prices[order["id"]])
-                elif item["kind"] in ADD_FLAGS and symbol in ladders:
-                    ladders[symbol][ADD_FLAGS[item["kind"]]] = True
-        mine = decisions.held(account.positions(), ASSET_CLASS)
-        ladders = {p["symbol"]: ladders.get(p["symbol"]) or _ladder(p["average_cost"]) for p in mine}
-        context.state.set("ladders", ladders)
-        context.state.set("pending", [])
-        return ladders, mine
+        """See `reconcile`."""
+        return reconcile(context)
 
     def pick(self, context):
         account = context.account
@@ -142,43 +119,86 @@ class TrailingStop(Strategy):
         })
 
     def checks(self, context):
-        account = context.account
         ladders, mine = self.reconcile(context)
         if not mine:
             return []
-        quotes = context.market_data.latest_quotes([p["symbol"] for p in mine], ASSET_CLASS)
-        fresh = set(decisions.fresh_symbols(quotes, [p["symbol"] for p in mine], ASSET_CLASS,
-                                            context.clock(), account.stale_quote_seconds(ASSET_CLASS)))
-        _initial, add_15, add_20 = self.sizes(account.starting_cash())
-        slip = Decimal(account.slippage_bps(ASSET_CLASS)) / 10000
-        cash = account.cash()
-        sells = []  # (Order, reason)
-        buys = []  # (Order, kind)
-        for p in sorted(mine, key=lambda p: p["symbol"]):
-            symbol = p["symbol"]
-            if symbol not in fresh:
-                continue  # no usable fresh price: unchanged, checked again next time
-            price = quotes[symbol].price
-            step = rules.check(rules.Ladder(**ladders[symbol]), price, add_15=add_15, add_20=add_20)
-            if step.action == "add":
-                shares = (step.notional / (price * (1 + slip))).to_integral_value(ROUND_FLOOR)
-                if cash < step.notional or shares < 1:
-                    continue  # not placed and not done: holds, evaluated again next check
-                cash -= step.notional
-                buys.append((Order(symbol, ASSET_CLASS, "buy", notional=step.notional), step.reason))
-            elif step.action == "sell_all":
-                sells.append((Order(symbol, ASSET_CLASS, "sell", quantity=p["quantity"]), step.reason))
-            ladders[symbol] = {**ladders[symbol], "trailing": step.ladder.trailing, "high": step.ladder.high}
-        context.state.set("ladders", ladders)
-        context.state.set("pending", [
-            {"order_key": f"{context.competitor_id}:{context.run_id}:{len(sells) + i}", "symbol": order.symbol,
-             "kind": kind}
-            for i, (order, kind) in enumerate(buys)])
-        ordered = sells + buys
-        if ordered:
-            context.report({"kind": "checks", "orders": [
-                {"seq": seq, "symbol": order.symbol, "reason": reason} for seq, (order, reason) in enumerate(ordered)]})
-        return [order for order, _reason in ordered]
+        _initial, add_15, add_20 = self.sizes(context.account.starting_cash())
+        return ladder_checks(context, ladders, mine, add_15, add_20)
+
+
+def reconcile(context):
+    """Apply filled pending orders, drop ladders no longer held, adopt unmanaged holdings.
+
+    Returns (ladders, held stock positions). Saves both state keys, `pending` cleared.
+    Shared with the congress mirror, which keeps the same two keys in its own state.
+    """
+    account = context.account
+    ladders = context.state.get("ladders", {})
+    pending = context.state.get("pending", [])
+    if pending:
+        orders = {o["order_key"]: o for o in account.orders()}
+        prices = {f["order_id"]: f["price"] for f in account.fills()}
+        for item in pending:
+            order = orders.get(item["order_key"])
+            if (order is None or order["status"] != "filled" or order["asset_class"] != ASSET_CLASS
+                    or order["side"] != "buy" or order["symbol"] != item["symbol"]):
+                continue
+            symbol = item["symbol"]
+            if item["kind"] == "entry":
+                ladders[symbol] = _ladder(prices[order["id"]])
+            elif item["kind"] in ADD_FLAGS and symbol in ladders:
+                ladders[symbol][ADD_FLAGS[item["kind"]]] = True
+    mine = decisions.held(account.positions(), ASSET_CLASS)
+    ladders = {p["symbol"]: ladders.get(p["symbol"]) or _ladder(p["average_cost"]) for p in mine}
+    context.state.set("ladders", ladders)
+    context.state.set("pending", [])
+    return ladders, mine
+
+
+def ladder_checks(context, ladders, mine, add_15, add_20, closing=()):
+    """The checks loop over the held stocks `mine` (non-empty, after `reconcile`).
+
+    One `latest_quotes` call; `rules.check` on each holding with a fresh usable quote.
+    A symbol in `closing` (the congress mirror's disclosed sales) is sold whole
+    instead, with reason `disclosed_sale`. Saves `ladders` and `pending`, reports
+    the orders' reasons, returns the orders: sells first, then buys.
+    """
+    account = context.account
+    quotes = context.market_data.latest_quotes([p["symbol"] for p in mine], ASSET_CLASS)
+    fresh = set(decisions.fresh_symbols(quotes, [p["symbol"] for p in mine], ASSET_CLASS,
+                                        context.clock(), account.stale_quote_seconds(ASSET_CLASS)))
+    slip = Decimal(account.slippage_bps(ASSET_CLASS)) / 10000
+    cash = account.cash()
+    sells = []  # (Order, reason)
+    buys = []  # (Order, kind)
+    for p in sorted(mine, key=lambda p: p["symbol"]):
+        symbol = p["symbol"]
+        if symbol not in fresh:
+            continue  # no usable fresh price: unchanged, checked again next time
+        if symbol in closing:
+            sells.append((Order(symbol, ASSET_CLASS, "sell", quantity=p["quantity"]), "disclosed_sale"))
+            continue
+        price = quotes[symbol].price
+        step = rules.check(rules.Ladder(**ladders[symbol]), price, add_15=add_15, add_20=add_20)
+        if step.action == "add":
+            shares = (step.notional / (price * (1 + slip))).to_integral_value(ROUND_FLOOR)
+            if cash < step.notional or shares < 1:
+                continue  # not placed and not done: holds, evaluated again next check
+            cash -= step.notional
+            buys.append((Order(symbol, ASSET_CLASS, "buy", notional=step.notional), step.reason))
+        elif step.action == "sell_all":
+            sells.append((Order(symbol, ASSET_CLASS, "sell", quantity=p["quantity"]), step.reason))
+        ladders[symbol] = {**ladders[symbol], "trailing": step.ladder.trailing, "high": step.ladder.high}
+    context.state.set("ladders", ladders)
+    context.state.set("pending", [
+        {"order_key": f"{context.competitor_id}:{context.run_id}:{len(sells) + i}", "symbol": order.symbol,
+         "kind": kind}
+        for i, (order, kind) in enumerate(buys)])
+    ordered = sells + buys
+    if ordered:
+        context.report({"kind": "checks", "orders": [
+            {"seq": seq, "symbol": order.symbol, "reason": reason} for seq, (order, reason) in enumerate(ordered)]})
+    return [order for order, _reason in ordered]
 
 
 def _ladder(entry_price):

@@ -384,7 +384,13 @@ venv/bin/python scripts/import_congress.py --db /tmp/congress-check/congress.db 
 tables, such as a season database, is refused with one `error:` line and exit
 code 2 before any request. The command prints the summary, any errors and the
 10 newest stored transactions, and exits 0, or 1 when there were errors or it
-was blocked. The worker does not run imports yet (S15).
+was blocked.
+
+The worker has no import job of its own: the `congress` strategy runs one
+import at the start of each `pick` and each `mirror` run (and of the catch-up
+pick inside a mirror run), into `data/congress.db`. That one store is shared by
+every season (the test and the real one); what each season has processed lives
+in its own strategy state. See docs/AI-DECISIONS.md "Congress mirror strategy".
 
 ## Store
 
@@ -419,6 +425,9 @@ Statuses:
   stored but the status.
 
 ## What S15 can rely on
+
+How the `congress` strategy uses these is in docs/AI-DECISIONS.md "Congress
+mirror strategy".
 
 - "Published since the last processed one": `filings.first_seen_at` is when
   this app first saw a filing, never changed afterwards, so acting only on
