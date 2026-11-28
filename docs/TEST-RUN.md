@@ -32,7 +32,11 @@ venv/bin/pip install -r requirements.txt
 cp <dev checkout>/.env .env
 ```
 
-Edit `.env` so it has exactly one `SEASON` line: `SEASON=test`. Then:
+Edit `.env` so it has exactly one `SEASON` line: `SEASON=test`. Also set
+`SEC_USER_AGENT` to a name and an email (for example
+`SEC_USER_AGENT=Market2027 admin@example.com`, see `docs/DATA.md` "SEC EDGAR").
+Without it the oversold competitor buys nothing: every candidate is then
+`no_user_agent` and `quality_failed`. Then:
 
 ```bash
 venv/bin/python scripts/season.py init
@@ -84,6 +88,14 @@ The same holds for the update that adds valuations: its tables are new tables
 only, created when missing, so no reset is needed. Once the worker restarts it
 takes the 16:00 ET snapshots; the snapshots of the time before it restarted
 (since the test season started) are recorded `missed`, never valued later.
+
+The update that adds the oversold quality filter (S09) needs `SEC_USER_AGENT`
+in the clone's `.env`: add it before the `ops.py start` line above. Until it is
+set, the oversold competitor buys nothing, because every candidate is
+`no_user_agent`. The value is read when the worker starts, so adding it later
+needs `ops.py stop` and `ops.py start` again. No reset is
+needed: the SEC cache is its own file, `data/sec_cache.db`, created on the first
+scan.
 
 ## When a reset is needed
 

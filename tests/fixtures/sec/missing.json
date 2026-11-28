@@ -1,0 +1,126 @@
+{
+  "cik": 3333333,
+  "entityName": "Missing Co",
+  "facts": {
+    "dei": {
+      "EntityCommonStockSharesOutstanding": {
+        "label": "Shares",
+        "description": "Shares.",
+        "units": {
+          "shares": [
+            {"end": "2024-12-31", "val": 100, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      }
+    },
+    "us-gaap": {
+      "Assets": {
+        "label": "Assets",
+        "description": "Assets.",
+        "units": {
+          "USD": [
+            {"end": "2024-12-31", "val": 1000000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "Liabilities": {
+        "label": "Liabilities",
+        "description": "Liabilities.",
+        "units": {
+          "USD": [
+            {"end": "2024-12-31", "val": 1200000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "StockholdersEquity": {
+        "label": "StockholdersEquity",
+        "description": "StockholdersEquity.",
+        "units": {
+          "USD": [
+            {"end": "2024-12-31", "val": -200000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "AssetsCurrent": {
+        "label": "AssetsCurrent",
+        "description": "AssetsCurrent.",
+        "units": {
+          "USD": [
+            {"end": "2023-12-31", "val": 400000000, "accn": "0000000000-24-000001", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-15"}
+          ]
+        }
+      },
+      "CashAndCashEquivalentsAtCarryingValue": {
+        "label": "CashAndCashEquivalentsAtCarryingValue",
+        "description": "CashAndCashEquivalentsAtCarryingValue.",
+        "units": {
+          "USD": [
+            {"end": "2024-12-31", "val": 100000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "Revenues": {
+        "label": "Revenues",
+        "description": "Revenues.",
+        "units": {
+          "USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 800000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "OperatingIncomeLoss": {
+        "label": "OperatingIncomeLoss",
+        "description": "OperatingIncomeLoss.",
+        "units": {
+          "USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 200000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "NetIncomeLoss": {
+        "label": "NetIncomeLoss",
+        "description": "NetIncomeLoss.",
+        "units": {
+          "USD": [
+            {"start": "2018-01-01", "end": "2018-12-31", "val": 10000000, "accn": "0000000000-19-000001", "fy": 2018, "fp": "FY", "form": "10-K", "filed": "2019-02-15"},
+            {"start": "2018-01-01", "end": "2018-12-31", "val": 10000000, "accn": "0000000000-20-000001", "fy": 2019, "fp": "FY", "form": "10-K", "filed": "2020-02-15"},
+            {"start": "2019-01-01", "end": "2019-12-31", "val": 15000000, "accn": "0000000000-20-000001", "fy": 2019, "fp": "FY", "form": "10-K", "filed": "2020-02-15"},
+            {"start": "2018-01-01", "end": "2018-12-31", "val": 10000000, "accn": "0000000000-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-15"},
+            {"start": "2019-01-01", "end": "2019-12-31", "val": 15000000, "accn": "0000000000-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-15"},
+            {"start": "2020-01-01", "end": "2020-12-31", "val": 20000000, "accn": "0000000000-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-15"},
+            {"start": "2019-01-01", "end": "2019-12-31", "val": 15000000, "accn": "0000000000-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-15"},
+            {"start": "2020-01-01", "end": "2020-12-31", "val": 20000000, "accn": "0000000000-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-15"},
+            {"start": "2021-01-01", "end": "2021-12-31", "val": 25000000, "accn": "0000000000-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-15"},
+            {"start": "2020-01-01", "end": "2020-12-31", "val": 20000000, "accn": "0000000000-23-000001", "fy": 2022, "fp": "FY", "form": "10-K", "filed": "2023-02-15"},
+            {"start": "2021-01-01", "end": "2021-12-31", "val": 25000000, "accn": "0000000000-23-000001", "fy": 2022, "fp": "FY", "form": "10-K", "filed": "2023-02-15"},
+            {"start": "2022-01-01", "end": "2022-12-31", "val": 30000000, "accn": "0000000000-23-000001", "fy": 2022, "fp": "FY", "form": "10-K", "filed": "2023-02-15"},
+            {"start": "2021-01-01", "end": "2021-12-31", "val": 25000000, "accn": "0000000000-24-000001", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-15"},
+            {"start": "2022-01-01", "end": "2022-12-31", "val": 30000000, "accn": "0000000000-24-000001", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-15"},
+            {"start": "2023-01-01", "end": "2023-12-31", "val": 35000000, "accn": "0000000000-24-000001", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-15"},
+            {"start": "2022-01-01", "end": "2022-12-31", "val": 30000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"},
+            {"start": "2023-01-01", "end": "2023-12-31", "val": 35000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"},
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 40000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "NetCashProvidedByUsedInOperatingActivities": {
+        "label": "NetCashProvidedByUsedInOperatingActivities",
+        "description": "NetCashProvidedByUsedInOperatingActivities.",
+        "units": {
+          "USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 300000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      },
+      "PaymentsToAcquirePropertyPlantAndEquipment": {
+        "label": "PaymentsToAcquirePropertyPlantAndEquipment",
+        "description": "PaymentsToAcquirePropertyPlantAndEquipment.",
+        "units": {
+          "USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 50000000, "accn": "0000000000-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-15"}
+          ]
+        }
+      }
+    }
+  }
+}

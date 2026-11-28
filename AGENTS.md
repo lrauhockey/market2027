@@ -10,7 +10,7 @@ holds the rules, decisions and layout. Work is defined by the user stories in
 Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
 The strategy interface, schedules, runs and the worker are in `docs/RUNNER.md`.
 Read `docs/AI-DECISIONS.md` before touching AI strategies or model-picked strategies (trailing stop): reply format, validation, rejections.
-Read `docs/OVERSOLD.md` before touching the oversold strategy: Williams %R, scan, exits, reports.
+Read `docs/OVERSOLD.md` before touching the oversold strategy: Williams %R, scan, exits, reports, and the Buffett quality filter on SEC data (SEC limits are in `docs/DATA.md`).
 The test season, `SEASON` (test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.
 Valuation snapshots, the SPY benchmark and the leaderboard measures are in `docs/METRICS.md`.
 

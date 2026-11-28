@@ -17,7 +17,7 @@ from engine.strategy import Order, Strategy
 from marketdata.calendar import NEW_YORK
 from marketdata.universe import load_universe
 from strategies.oversold import indicators
-from strategies.oversold.quality import pass_all
+from strategies.oversold.quality import default_filter
 
 UNIVERSE = "sp500"
 PERIOD = 21
@@ -40,8 +40,8 @@ class Oversold(Strategy):
     schedules = (weekly("scan", SCAN_AT), market_days("exits", EXIT_AT), market_interval("stops", STOP_MINUTES))
 
     def __init__(self, quality=None):
-        """`quality(symbols, context)` -> {symbol: QualityResult}; S09 replaces the default."""
-        self.quality = pass_all if quality is None else quality
+        """`quality(symbols, context)` -> {symbol: QualityResult}; default: the Buffett filter on SEC data."""
+        self.quality = default_filter() if quality is None else quality
         self.symbols = tuple(load_universe(UNIVERSE))
 
     def run(self, context):
