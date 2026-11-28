@@ -23,7 +23,7 @@ with its job id. The plan is in `docs/PLAN.md`.
 - [x] S06 Leaderboard pages (story: factory/stories/S06-leaderboard.md; after: S05) → 013-leaderboard-pages
 
 ## M2: competitors (by 2026-12-20)
-- [ ] S14 Congress data source (story: factory/stories/S14-congress-data.md; after: S01)
+- [x] S14 Congress data source (story: factory/stories/S14-congress-data.md; after: S01) → 014-congress-data-source
 - [ ] S15 Congress mirror strategy (story: factory/stories/S15-congress-strategy.md; after: S10, S14)
 - [ ] S13 Wheel strategy and options (story: factory/stories/S13-wheel.md; after: S04, S07)
 
