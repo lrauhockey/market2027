@@ -140,11 +140,28 @@ error, rejections)`: `orders` and `rejections` are that run's rows as dicts, by
 
 ## Worker
 ```bash
-venv/bin/python worker.py --db PATH [--season config/season.toml]
+venv/bin/python worker.py [--db PATH [--season config/season.toml]]
 ```
-`--db` is required and must exist, and must hold every implemented competitor
-of `--season` (otherwise, or for a bad season file, one `error:` line and exit
-2). The worker prints the season, the database
+Without `--db` the worker runs the active season: the season file and database
+`engine.season.season_paths(SEASON)` gives (`SEASON` in `.env`, `real` or
+`test`; see `docs/TEST-RUN.md`); a missing database is `error: no database at
+<db>: run venv/bin/python scripts/season.py init` and exit 2, and `--season`
+without `--db` is exit 2. With `--db`, `--season` defaults to
+`config/season.toml`. The database must exist and must hold every implemented
+competitor of the season file (otherwise, or for a bad season file, one
+`error:` line and exit 2).
+
+One worker per database: right after checking the database, the worker takes
+an exclusive non-blocking `flock` on `<db>.worker.lock`, writes its pid into it
+and holds it until it exits. If another process holds it, the worker prints
+`error: another worker is running on <db> (pid N)` and exits 2 before running
+anything. `scripts/ops.py` and `scripts/season.py reset` use the same lock.
+
+Keep awake: once setup has succeeded, the worker starts `caffeinate -i -s -w
+<its pid>` and prints `keeping the Mac awake with caffeinate`; caffeinate ends
+when the worker exits. Without `caffeinate` it prints a warning and carries on.
+
+The worker prints the season, the database
 and each competitor as `implemented` or `not implemented`, then ticks about
 every 15 seconds. Each tick, for every implemented strategy not already
 running, it runs (via `run_slot`, in time order) every slot since the latest

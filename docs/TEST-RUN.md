@@ -1,0 +1,110 @@
+# Test run before the season
+
+From late November until 2027-01-01 the contest runs for real time as a test
+season: same starting cash, slippage and competitors as the real season, but
+its own config and database. On 2027-01-01 it is replaced by the real season.
+
+`SEASON` in `.env` chooses the active season for the app, the worker,
+`scripts/season.py` and `scripts/ops.py`:
+
+| `SEASON` | Season file | Database |
+|---|---|---|
+| `real` (default) | `config/season.toml` | `data/season.db` |
+| `test` | `data/season-test.toml` | `data/test.db` |
+
+`data/season-test.toml` is written when the test season is initialised, from
+`config/season.toml`: name `test`, start = the time of `init` (New York,
+floored to the minute), end = the real season start, 2027-01-04 09:30 ET. So
+the test season ends on its own when the real one starts: a forgotten test
+worker never trades into the real season. Every later run of the test season
+reads `data/season-test.toml` only.
+
+## Run the test from a separate clone
+
+Run it from its own clone (`docs/PLAN.md` D8), never from the development
+checkout, so factory merges never change the running test.
+
+```bash
+git clone <repo> ~/market2027-test
+cd ~/market2027-test
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+cp <dev checkout>/.env .env
+echo "SEASON=test" >> .env      # or edit the SEASON line
+venv/bin/python scripts/season.py init
+venv/bin/python scripts/ops.py start
+venv/bin/python scripts/ops.py status
+venv/bin/python scripts/season.py report
+```
+
+- `ops.py start [app|worker] [--port N]` starts the app (port 5080 by default)
+  and then the worker, in the background. `stop [app|worker]` stops the worker
+  and then the app (SIGTERM, waiting up to 60 s for runs in progress). `status`
+  shows the active season and whether each one runs.
+- Only one worker runs per database: a second one (or `ops.py start worker`
+  while one runs) is refused.
+- `season.py report` prints each competitor's cash, positions, 5 latest fills
+  and 5 latest runs. It changes nothing. `--db PATH [--season FILE]` reports on
+  another database, for example an archive.
+- Output is appended to `logs/app.log` and `logs/worker.log`.
+- To dry-run one strategy in the test clone, give both files:
+  `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db data/test.db --season data/season-test.toml`.
+
+The worker starts `caffeinate -i -s -w <worker pid>`, so the Mac stays awake
+only while the worker runs (it prints `keeping the Mac awake with caffeinate`).
+`-s` prevents system sleep only on AC power; on battery the Mac can still sleep.
+If `caffeinate` is missing the worker warns and carries on.
+
+## Update the clone after later merges
+
+```bash
+venv/bin/python scripts/ops.py stop
+git pull
+venv/bin/pip install -r requirements.txt
+venv/bin/python -m pytest
+venv/bin/python scripts/ops.py start
+```
+
+No reset is needed for new strategies: every competitor is already in the test
+database and new runner tables are created when missing. A strategy merged
+after `init` starts trading at its next slot once the worker restarts; its
+earlier slots, and every slot of the time the worker was stopped, are recorded
+`missed` (never replayed).
+
+## When a reset is needed
+
+Only when the database layout changes: the worker's runs or `season.py report`
+fail with `database schema version is N, this code expects M`, or a story says
+its change needs a reset. New runner tables alone do not need one.
+
+```bash
+venv/bin/python scripts/ops.py stop worker
+venv/bin/python scripts/season.py reset
+venv/bin/python scripts/ops.py start worker
+```
+
+`reset` moves `data/test.db` (with any `-wal`/`-shm` files) and
+`data/season-test.toml` to `data/archive/test-<UTC time>.db` and `.toml`, then
+initialises a fresh test season starting now. The archive keeps all old rows;
+read it with `venv/bin/python scripts/season.py report --db data/archive/test-<UTC time>.db --season data/archive/test-<UTC time>.toml`.
+Reset refuses, changing nothing, while a worker runs, when there is no test
+database, when `SEASON` is `real`, or when the test database is the real one.
+The real season database is never reset.
+
+## The 2027-01-01 switch to the real season
+
+```bash
+venv/bin/python scripts/ops.py stop
+# keep data/test.db where it is (SEASON=real never uses it), or archive it:
+#   mkdir -p data/archive && mv data/test.db data/archive/test-final.db
+#   mv data/season-test.toml data/archive/test-final.toml
+# set SEASON=real in .env
+venv/bin/python scripts/season.py init
+venv/bin/python scripts/ops.py start
+venv/bin/python scripts/ops.py status
+```
+
+`init` with `SEASON=real` creates `data/season.db` from `config/season.toml`
+and refuses an existing one. The real season trades from 2027-01-04 09:30 ET;
+before that the worker records nothing. Pinning the clone to a release tag
+(D8) is part of S16.
