@@ -19,3 +19,8 @@ ALPACA_FEED = os.environ.get("ALPACA_FEED", "iex")
 CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+# Which season the app, worker and scripts use: real (config/season.toml, data/season.db, the
+# default) or test (data/season-test.toml, data/test.db). Any other value fails at startup.
+SEASON = os.environ.get("SEASON", "real")
+if SEASON not in ("test", "real"):
+    raise RuntimeError(f"SEASON must be test or real, not {SEASON!r}")

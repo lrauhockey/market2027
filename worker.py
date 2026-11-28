@@ -1,12 +1,16 @@
 """The scheduler process: runs every implemented strategy on its schedules.
 
-Run from the repo root: venv/bin/python worker.py --db PATH [--season config/season.toml]
-Importing this module starts nothing.
+Run from the repo root: venv/bin/python worker.py [--db PATH [--season config/season.toml]]
+Without --db it runs the active season (SEASON in .env). One worker per database:
+it holds `<db>.worker.lock` while it runs. Importing this module starts nothing.
 """
 import argparse
 import logging
+import os
+import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +24,7 @@ import config
 from engine.registry import build_registry
 from engine.runner import Runner
 from engine.schedule import slots
-from engine.season import load_season
+from engine.season import load_season, season_paths, worker_lock, worker_lock_holder
 from llm.client import LLMClient
 from llm.models import load_models
 from llm.usage import UsageStore
@@ -132,6 +136,18 @@ def print_registry(season, db_path, registry, out=print):
         out(one_line(f"{entry.competitor_id} {'implemented' if entry.implemented else 'not implemented'}"))
 
 
+def keep_awake(out=print):
+    """Start caffeinate until this process exits (-w), so the Mac does not sleep while the worker runs."""
+    path = shutil.which("caffeinate")
+    if path is None:
+        out("warning: caffeinate not found: the Mac may sleep while the worker runs")
+        return None
+    proc = subprocess.Popen([path, "-i", "-s", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out("keeping the Mac awake with caffeinate")
+    return proc
+
+
 class Worker:
     def __init__(self, runner, registry, season, clock, executor=None):
         self.runner = runner
@@ -200,12 +216,34 @@ class Worker:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run every implemented strategy on its schedules.")
-    parser.add_argument("--db", required=True, help="season database (must exist)")
-    parser.add_argument("--season", default=str(DEFAULT_SEASON), help="season file")
+    parser.add_argument("--db", help="season database (must exist; default: the active season's)")
+    parser.add_argument("--season", help="season file (needs --db; default with --db: config/season.toml)")
     args = parser.parse_args(argv)
-    if not Path(args.db).is_file():
-        print(one_line(f"error: no database at {args.db}"), file=sys.stderr)
+    if args.db is None:
+        if args.season is not None:
+            print("error: --season needs --db", file=sys.stderr)
+            return 2
+        season_file, db_path = season_paths(config.SEASON)
+        missing = f"error: no database at {db_path}: run venv/bin/python scripts/season.py init"
+    else:
+        season_file, db_path = args.season or DEFAULT_SEASON, args.db
+        missing = f"error: no database at {db_path}"
+    if not Path(db_path).is_file():
+        print(one_line(missing), file=sys.stderr)
         return 2
+    lock = worker_lock(db_path)
+    if lock is None:
+        _held, pid = worker_lock_holder(db_path)
+        print(one_line(f"error: another worker is running on {db_path} (pid {pid if pid is not None else 'unknown'})"),
+              file=sys.stderr)
+        return 2
+    try:
+        return _run(season_file, db_path)
+    finally:
+        os.close(lock)
+
+
+def _run(season_file, db_path):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
     def out(line):
@@ -215,11 +253,11 @@ def main(argv=None):
         return datetime.now(UTC)
 
     try:
-        season = load_season(args.season)
+        season = load_season(season_file)
         registry = build_registry(season)
-        llm = build_llm(args.db, clock)
-        print_registry(season, args.db, registry, out)
-        runner = Runner(args.db, season, registry, build_market_data(clock, out), clock, llm)
+        llm = build_llm(db_path, clock)
+        print_registry(season, db_path, registry, out)
+        runner = Runner(db_path, season, registry, build_market_data(clock, out), clock, llm)
     except SETUP_ERRORS as exc:
         print(one_line(f"error: {exc}"), file=sys.stderr)
         return 2
@@ -227,6 +265,7 @@ def main(argv=None):
     stop = threading.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
+    keep_awake(out)
     while not stop.is_set():
         try:
             worker.tick()
