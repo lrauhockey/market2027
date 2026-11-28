@@ -111,6 +111,13 @@ the only code that talks to the SEC. It is used only by the weekly scan.
 - Reasons: `no_user_agent`, `no_cik` (not in the map), `no_facts` (HTTP 404) and
   `sec_error`.
 
+## Congress disclosures
+Congressional trade disclosures for the congress strategy come from the House
+Clerk's periodic transaction reports through `marketdata/congress/`, the only
+code that talks to a disclosure source. It keeps its own store,
+`data/congress.db`, apart from the season database. The sources checked, the
+request rules, the stored schema and the limits are in `docs/CONGRESS-DATA.md`.
+
 ## Calendar
 `marketdata/calendar.py` is a static table of NYSE holidays and early closes
 for **2026 and 2027 only**, written from NYSE rules (not fetched from Alpaca,
