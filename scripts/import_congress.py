@@ -24,14 +24,19 @@ from worker import one_line
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Import new House PTRs once into a congress store.")
     parser.add_argument("--db", required=True, help="congress store (SQLite; created if missing)")
-    parser.add_argument("--limit", type=_count, help="fetch at most N PDFs")
+    parser.add_argument("--limit", type=_count,
+                        help="look only at the N newest filings of the 60-day window, stored or not"
+                             " (so at most N PDFs; a repeat run never reaches older ones)")
     return parser.parse_args(argv)
 
 
 def _count(text):
-    value = int(text)
+    try:
+        value = int(text)
+    except ValueError:
+        value = -1
     if value < 0:
-        raise argparse.ArgumentTypeError("must be 0 or more")
+        raise argparse.ArgumentTypeError("must be a whole number, 0 or more")
     return value
 
 

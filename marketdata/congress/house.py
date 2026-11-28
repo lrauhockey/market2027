@@ -51,19 +51,24 @@ HEADER_START = "ID Owner Asset Transaction"
 HEADER_END = "$200?"
 TABLE_END = "* For the complete list of asset type abbreviations"
 FILING_ID = re.compile(r"Filing ID #\d+")
-# A label line this long filled the page width, so the next line may continue it.
-WRAP_WIDTH = 100
+# pdf_text writes a blank line where the next text line starts more than this many
+# points below the last one. In the PTRs a wrapped line is about 11 to 13 points
+# below, and the next row starts about 26 points below its last label line.
+BLOCK_GAP = 20
 
 DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
-MONEY = r"\$(\d{1,3}(?:,\d{3})*)"
+MONEY = r"\$(\d{1,3}(?:,\d{3}){0,4})"  # at most $999 trillion: fits SQLite's integers
 RANGE = re.compile(rf"{MONEY}\s*-\s*{MONEY}")
 OVER = re.compile(rf"Over {MONEY}")
 ASSET_CODE = re.compile(r"\[[A-Z0-9]{2}\]")
 # Type, two dates and the amount. Usually after the asset code, but a row split by a
 # page break can put them in the middle of the asset name.
 TRADE = re.compile(r"(?<!\S)(?P<type>S \(partial\)|\S+)\s+(?P<tx>\d+/\d+/\d+)\s+(?P<notif>\d+/\d+/\d+)\s+"
-                   r"(?P<amount>Over \S+|\S+(?:\s+-\s+\S+)?)(?!\S)")
-ASSET = re.compile(r"(?:(?P<owner>SP|JT|DC) )?(?P<asset>.*)\[(?P<code>[A-Z0-9]{2})\]")
+                   r"(?P<amount>Over \S+|\$\S+\s+-\s+\$\S+|\S+\s+-|\S+)(?!\S)")
+# The high half of an amount that a page break separated from its low half.
+AMOUNT_TAIL = re.compile(r"(?P<rest>.*\])\s+(?P<high>\$\S+)")
+# The optional ID column (a 10-digit number some filers fill in), the owner, the asset and its code.
+ASSET = re.compile(r"(?:\d{9,} )?(?:(?P<owner>SP|JT|DC) )?(?P<asset>.*)\[(?P<code>[A-Z0-9]{2})\]")
 TICKER = re.compile(r"\((?P<ticker>[A-Z0-9][A-Z0-9.\-]{0,11})\)$")
 
 
@@ -176,7 +181,7 @@ def parse_index(content, year):
         raise CongressDataError(f"{member} is over {MAX_INDEX} bytes")
     try:
         root = ET.fromstring(xml)
-    except (ET.ParseError, ValueError) as exc:
+    except (ET.ParseError, ValueError, LookupError) as exc:  # LookupError: an unknown declared encoding
         raise CongressDataError(f"{member}: {type(exc).__name__}") from None
     if root.tag != "FinancialDisclosure":
         raise CongressDataError(f"{member}: root is not FinancialDisclosure")
@@ -204,13 +209,40 @@ def parse_index(content, year):
 
 
 def pdf_text(content):
-    """The text of every page of a PDF, made encodable. Raises CongressDataError when unreadable."""
+    """The text of every page of a PDF, made encodable. Raises CongressDataError when unreadable.
+
+    The lines are pypdf's, in its order, with a blank line wherever the next line
+    starts more than BLOCK_GAP points lower on the page: the end of a row's block.
+    """
     try:
         reader = pypdf.PdfReader(io.BytesIO(content))
-        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        pages = [_page_lines(page) for page in reader.pages]
     except Exception as exc:  # noqa: BLE001 - pypdf raises many types on a malformed file
         raise CongressDataError(f"unreadable PDF: {type(exc).__name__}") from None
+    text = "\n".join("\n".join(lines) for lines in pages)
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _page_lines(page):
+    """The page's text lines, a new one each time the baseline moves, with blank lines at block gaps."""
+    found = []  # [baseline y, text]
+
+    def visit(text, cm, tm, _font, _size):
+        y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+        if found and abs(found[-1][0] - y) < 1:
+            found[-1][1] += text
+        elif text.strip():
+            found.append([y, text])
+        elif found:
+            found[-1][1] += text
+
+    page.extract_text(visitor_text=visit)
+    lines = []
+    for number, (y, text) in enumerate(found):
+        if number and found[number - 1][0] - y > BLOCK_GAP:
+            lines.append("")
+        lines.append(" ".join(text.split()))
+    return lines
 
 
 def parse_ptr(text, doc_id="?"):
@@ -233,16 +265,20 @@ def _rows(text):
     rows = []
     buffer = []  # lines of the row being read
     labels = []  # the label fields of each row, in step with rows
-    open_label = None  # (key, last line) of the label the next line may continue
+    open_label = None  # the label the next line continues, until a blank line ends its block
     seen_table = in_header = False
     for line in (line.strip() for line in text.splitlines()):
         if line.startswith(HEADER_START):
             seen_table = in_header = True
+            open_label = None
             continue
         if in_header:
             in_header = line != HEADER_END
             continue
-        if not seen_table or not line or FILING_ID.fullmatch(line):
+        if not line:
+            open_label = None
+            continue
+        if not seen_table or FILING_ID.fullmatch(line):
             continue
         if line.startswith(TABLE_END):
             break
@@ -257,15 +293,13 @@ def _rows(text):
             key = next(key for key in LABELS if label.group(key))
             value = label.group("value").strip()
             labels[-1][key] = f"{labels[-1][key]} {value}" if key in labels[-1] else value
-            open_label = (key, line)
+            open_label = key
             continue
-        if (open_label and not buffer and len(open_label[1]) >= WRAP_WIDTH
-                and not ASSET_CODE.search(line)):
-            key = open_label[0]
-            labels[-1][key] = f"{labels[-1][key]} {line}"
-            open_label = (key, line)
+        if open_label:
+            if ASSET_CODE.search(line):
+                raise _ParseError(f"a row inside the {open_label} label's block: {line[:80]!r}")
+            labels[-1][open_label] = f"{labels[-1][open_label]} {line}"
             continue
-        open_label = None
         buffer.append(line)
         try:
             row = _row(buffer)
@@ -294,7 +328,11 @@ def _row(lines):
     trade = TRADE.search(joined)
     if not trade:
         raise _ParseError(f"no type, dates and amount: {joined[:80]!r}")
-    match = ASSET.fullmatch(" ".join((joined[:trade.start()] + " " + joined[trade.end():]).split()))
+    rest = " ".join((joined[:trade.start()] + " " + joined[trade.end():]).split())
+    amount = trade.group("amount")
+    if amount.endswith("-") and (tail := AMOUNT_TAIL.fullmatch(rest)):
+        rest, amount = tail.group("rest"), f"{amount} {tail.group('high')}"
+    match = ASSET.fullmatch(rest)
     if not match:
         raise _ParseError(f"no asset code: {joined[:80]!r}")
     kind = TRANSACTION_TYPES.get(trade.group("type"))
@@ -304,7 +342,7 @@ def _row(lines):
     notification_date = _us_date(trade.group("notif"))
     if transaction_date is None or notification_date is None:
         raise _ParseError(f"bad date in {joined[:80]!r}")
-    low, high = _amount(trade.group("amount"))
+    low, high = _amount(amount)
     asset = match.group("asset").strip()
     ticker = TICKER.search(asset)
     if ticker:

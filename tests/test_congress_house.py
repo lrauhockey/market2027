@@ -115,11 +115,21 @@ def test_an_unreadable_pdf_is_an_error():
 
 
 # --- PTR parsing on text ---
+# pdf_text puts a blank line between a row's label lines and the next row (the
+# vertical gap in the PDF), so the text below does too.
+
+def test_pdf_text_puts_a_blank_line_at_each_block_gap():
+    lines = pdf_text(fixture(f"{CASE}.pdf")).splitlines()
+    row = lines.index("SP Apple Inc. - Common Stock (AAPL)")
+    assert lines[row:row + 4] == ["SP Apple Inc. - Common Stock (AAPL)", "[ST]",
+                                  "P 11/16/2026 11/21/2026 $1,001 - $15,000", ""]
+    assert lines[row + 4].endswith(": New") and lines[row + 5].endswith(": Automatic stock dividend reinvestment")
+
 
 def test_wrapped_name_and_amount_over_amount_partial_sale_and_labels():
     text = ptr("JT Rockwell Automation, Inc. Common\nStock (ROK) [ST]\nS (partial) 11/17/2026 11/19/2026 $50,001 -\n"
-               "$100,000\nFiling Status: New\nSubholding Of: Family Trust\n"
-               "Big Fund LP [HN]\nE 1/2/2026 1/5/2026 Over $50,000,000\nFiling Status: Amended\n"
+               "$100,000\n\nFiling Status: New\nSubholding Of: Family Trust\n\n"
+               "Big Fund LP [HN]\nE 1/2/2026 1/5/2026 Over $50,000,000\n\nFiling Status: Amended\n"
                "Description: one\nComments: two\n")
     first, second = parse_ptr(text).transactions
     assert (first.asset_name, first.ticker, first.transaction_type) == ("Rockwell Automation, Inc. Common Stock",
@@ -134,32 +144,66 @@ def test_wrapped_name_and_amount_over_amount_partial_sale_and_labels():
 
 def test_the_masked_bold_labels_are_read():
     masked = "F\x00\x00\x00\x00\x00 S\x00\x00\x00\x00\x00: New\nD\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00: Note\n"
-    (only,) = parse_ptr(ptr("SP Apple Inc. (AAPL) [ST] P 11/16/2026 11/21/2026 $1,001 - $15,000\n" + masked)
+    (only,) = parse_ptr(ptr("SP Apple Inc. (AAPL) [ST] P 11/16/2026 11/21/2026 $1,001 - $15,000\n\n" + masked)
                         ).transactions
     assert (only.filing_status, only.description, only.owner) == ("New", "Note", "SP")
 
 
 def test_a_row_split_by_a_page_break_and_repeated_headers():
-    text = ptr("Norwegian Cruise Line Holdings P 10/20/2026 11/09/2026 $1,001 - $15,000\nFiling ID #20035788\n"
-               + HEADER + "Ltd. Ordinary Shares (NCLH) [ST]\nFiling Status: New\nLocation: US\n")
+    text = ptr("Norwegian Cruise Line Holdings P 10/20/2026 11/09/2026 $1,001 - $15,000\n\nFiling ID #20035788\n"
+               + HEADER + "Ltd. Ordinary Shares (NCLH) [ST]\n\nFiling Status: New\nLocation: US\n")
     (only,) = parse_ptr(text).transactions
     name = "Norwegian Cruise Line Holdings Ltd. Ordinary Shares"
     assert (only.asset_name, only.ticker, only.transaction_type) == (name, "NCLH", "purchase")
 
 
-def test_a_full_width_description_continues_on_the_next_line():
-    long = "The land we owned in an investment fund that purchased land for oil leases was sold. We owned a small"
-    text = ptr(f"JT Montego [OI] S 07/10/2025 11/01/2025 $15,001 -\n$50,000\nFiling Status: New\n"
-               f"Description: {long}\npercentage in this fund.\n"
-               "Next Corp (NEXT) [ST]\nP 07/11/2025 11/01/2025 $1,001 - $15,000\nFiling Status: New\n")
+def test_a_row_split_by_a_page_break_with_a_wrapped_amount():
+    text = ptr("Lamar Advertising Company - Class A S (partial) 08/19/2026 09/04/2026 $15,001 -\n\n"
+               "Filing ID #20035390\n" + HEADER + "Common Stock (LAMR) [ST] $50,000\n\nFiling Status: New\n")
+    (only,) = parse_ptr(text).transactions
+    assert (only.asset_name, only.ticker) == ("Lamar Advertising Company - Class A Common Stock", "LAMR")
+    assert (only.transaction_type, only.amount_low, only.amount_high) == ("partial_sale", 15001, 50000)
+
+
+def test_the_id_column_is_not_part_of_the_owner_or_the_asset():
+    text = ptr("2000134514 SP Pfizer, Inc. Common Stock (PFE) [ST]\nS 03/10/2025 04/11/2025 $15,001 -\n$50,000\n\n"
+               "Filing Status: Amended\n\n2000164032 Strategy Inc - Variable Rate Series\nA Preferred Stock\n"
+               "(STRC) [ST]\nP 06/05/2026 07/02/2026 $15,001 - $50,000\n\nFiling Status: Amended\n")
     first, second = parse_ptr(text).transactions
-    assert first.description == f"{long} percentage in this fund."
-    assert (second.asset_name, second.ticker) == ("Next Corp", "NEXT")
+    assert (first.owner, first.asset_name, first.ticker) == ("SP", "Pfizer, Inc. Common Stock", "PFE")
+    assert (second.owner, second.asset_name) == (None, "Strategy Inc - Variable Rate Series A Preferred Stock")
+
+
+def test_a_wrapped_description_continues_inside_its_block():
+    text = ptr("JT Montego [OI] S 07/10/2025 11/01/2025 $15,001 -\n$50,000\n\nFiling Status: New\n"
+               "Description: The land we owned was sold. We owned a small\npercentage in this fund.\n\n"
+               "JT Apple Inc. (AAPL) [ST] P 07/11/2025 11/01/2025 $1,001 - $15,000\n\nFiling Status: New\n")
+    first, second = parse_ptr(text).transactions
+    assert first.description == "The land we owned was sold. We owned a small percentage in this fund."
+    assert (second.owner, second.asset_name, second.ticker) == ("JT", "Apple Inc.", "AAPL")
+
+
+def test_a_long_complete_description_does_not_swallow_the_next_rows_first_line():
+    long = "Exchange of Thermon Group Holdings, Inc. (THR) for Ceco Environmental Corp (CECO) following merger."
+    text = ptr("Thermon Group Holdings, Inc. (THR) [ST]\nE 09/29/2026 10/09/2026 $1,001 - $15,000\n\n"
+               f"Filing Status: New\nDescription: {long}\n\n"
+               "SP Ultragenyx Pharmaceutical Inc. -\nCommon Stock (RARE) [ST]\nP 09/29/2026 10/09/2026 $1,001 - $15,000\n\n"
+               "Filing Status: New\n")
+    first, second = parse_ptr(text).transactions
+    assert first.description == long
+    assert (second.owner, second.asset_name, second.ticker) == ("SP", "Ultragenyx Pharmaceutical Inc. - Common Stock",
+                                                                "RARE")
+
+
+def test_a_row_inside_a_label_block_is_parse_error_not_a_guess():
+    text = ptr("A Corp (AA) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\n\nFiling Status: New\nDescription: short\n"
+               "SP Ultragenyx Pharmaceutical Inc. -\nCommon Stock (RARE) [ST]\nP 09/29/2026 10/09/2026 $1,001 - $15,000\n")
+    assert parse_ptr(text) == FilingResult("parse_error")
 
 
 def test_a_short_description_does_not_swallow_the_next_row():
-    text = ptr("A Corp (AA) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\nFiling Status: New\nDescription: short\n"
-               "Mercato Partners Traverse IV QP, LP\n(GLAS Funds, LP) [HN]\nS 1/2/2026 1/5/2026 $1,001 - $15,000\n"
+    text = ptr("A Corp (AA) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\n\nFiling Status: New\nDescription: short\n\n"
+               "Mercato Partners Traverse IV QP, LP\n(GLAS Funds, LP) [HN]\nS 1/2/2026 1/5/2026 $1,001 - $15,000\n\n"
                "Filing Status: New\n")
     first, second = parse_ptr(text).transactions
     assert first.description == "short"
@@ -172,11 +216,13 @@ def test_a_short_description_does_not_swallow_the_next_row():
     "X Corp (XC) [ST] P 11/16/26 11/21/2026 $1,001 - $15,000",  # two-digit year
     "X Corp (XC) [ST] P 11/16/2026 11/21/2026 $344.99",  # not a range
     "X Corp (XC) [ST] P 11/16/2026 11/21/2026 $15,000 - $1,001",  # reversed range
+    "X Corp (XC) [ST] P 11/16/2026 11/21/2026 Spouse/DC Over $1,000,000",  # not $X - $Y or Over $X
+    "X Corp (XC) [ST] P 11/16/2026 11/21/2026 Over $1,000,000,000,000,000",  # too many digits to store
     "X Corp (XC) P 11/16/2026 11/21/2026 $1,001 - $15,000",  # no asset code
 ])
 def test_one_bad_row_makes_the_whole_filing_parse_error(bad_row):
-    good = "A Corp (AA) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\nFiling Status: New\n"
-    assert parse_ptr(ptr(good + bad_row + "\nFiling Status: New\n")) == FilingResult("parse_error")
+    good = "A Corp (AA) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\n\nFiling Status: New\n\n"
+    assert parse_ptr(ptr(good + bad_row + "\n\nFiling Status: New\n")) == FilingResult("parse_error")
 
 
 def test_text_without_a_table_or_a_filing_status_is_parse_error():
@@ -186,8 +232,9 @@ def test_text_without_a_table_or_a_filing_status_is_parse_error():
 
 def test_a_lone_surrogate_in_pdf_text_is_made_storable(monkeypatch):
     class Page:
-        def extract_text(self):
-            return "bad \ud800 text"
+        def extract_text(self, visitor_text):
+            visitor_text("bad \ud800 text", [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 72, 700], None, 10)
+            return ""
 
     class Reader:
         def __init__(self, stream):
@@ -223,7 +270,9 @@ def test_a_bad_zip_or_a_missing_member_is_an_error(content):
 
 
 def test_bad_xml_or_another_root_is_an_error():
-    for xml in (b"<FinancialDisclosure><Member>", b"<Other/>"):
+    for xml in (b"<FinancialDisclosure><Member>", b"<Other/>",
+                b'<?xml version="1.0" encoding="nope"?><FinancialDisclosure/>',
+                b'<?xml version="1.0" encoding="rot13"?><FinancialDisclosure/>'):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.writestr("2025FD.xml", xml)

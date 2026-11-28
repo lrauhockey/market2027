@@ -1,6 +1,8 @@
+import io
 import itertools
 import logging
 import sqlite3
+import zipfile
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -195,8 +197,15 @@ def test_a_failed_pdf_stores_nothing_for_it_and_the_next_import_fetches_it(tmp_p
     assert statuses(store)[CASE] == "parsed" and summary.errors == []
 
 
+def bad_encoding_zip():
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("2025FD.xml", b'<?xml version="1.0" encoding="rot13"?><FinancialDisclosure/>')
+    return buffer.getvalue()
+
+
 @pytest.mark.parametrize("reply", [FakeResponse(content=b"not a zip"), FakeResponse(500), FakeResponse(301),
-                                   requests.Timeout("slow")])
+                                   requests.Timeout("slow"), FakeResponse(content=bad_encoding_zip())])
 def test_a_bad_previous_year_index_stops_nothing(tmp_path, reply):
     source, session, _time = make_source({INDEX_2025: reply})
     store = make_store(tmp_path)
@@ -322,8 +331,10 @@ def test_the_script_reports_errors_and_refuses_a_season_database(tmp_path):
 def test_the_script_requires_db_and_a_non_negative_limit(capsys):
     with pytest.raises(SystemExit):
         import_congress.parse_args([])
-    with pytest.raises(SystemExit):
-        import_congress.parse_args(["--db", "x", "--limit", "-1"])
+    for bad in ("-1", "abc"):
+        with pytest.raises(SystemExit):
+            import_congress.parse_args(["--db", "x", "--limit", bad])
+    assert "must be a whole number, 0 or more" in capsys.readouterr().err
     assert import_congress.parse_args(["--db", "x", "--limit", "0"]).limit == 0
 
 
