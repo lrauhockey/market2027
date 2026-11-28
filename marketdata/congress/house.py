@@ -266,23 +266,60 @@ def _rows(text):
     buffer = []  # lines of the row being read
     labels = []  # the label fields of each row, in step with rows
     open_label = None  # the label the next line continues, until a blank line ends its block
+    block_ended = False  # a blank line was seen; it ends the block unless only a page footer follows
+    carried = None  # the label open at a page break: the next page's first block may continue it
+    pending = []  # that first block's lines, until it ends
+
+    def add_row_line(line):
+        nonlocal buffer
+        buffer.append(line)
+        try:
+            row = _row(buffer)
+        except _ParseError:
+            return  # not complete yet: a wrapped asset name or amount
+        rows.append(row)
+        labels.append({})
+        buffer = []
+
+    def settle_page_break():
+        """The first block after a page break: the open label's tail (no asset code) or rows."""
+        nonlocal carried, pending
+        joined = " ".join(pending)
+        if ASSET_CODE.search(joined):
+            for line in pending:
+                add_row_line(line)
+        elif TRADE.search(joined):
+            raise _ParseError(f"cannot tell a label's tail from a row after a page break: {joined[:80]!r}")
+        elif pending:
+            labels[-1][carried] = f"{labels[-1][carried]} {joined}"
+        carried, pending = None, []
+
     seen_table = in_header = False
     for line in (line.strip() for line in text.splitlines()):
         if line.startswith(HEADER_START):
             seen_table = in_header = True
-            open_label = None
+            if open_label and not buffer:
+                carried = open_label
+            open_label, block_ended = None, False
             continue
         if in_header:
             in_header = line != HEADER_END
             continue
-        if not line:
-            open_label = None
-            continue
         if not seen_table or FILING_ID.fullmatch(line):
             continue
+        label = LABEL.fullmatch(line)
+        if carried and line and not label and not line.startswith(TABLE_END):
+            pending.append(line)
+            continue
+        if carried:
+            settle_page_break()
+        if not line:
+            block_ended = True
+            continue
+        if block_ended:
+            open_label, block_ended = None, False
         if line.startswith(TABLE_END):
             break
-        label = LABEL.fullmatch(line)
         if label:
             if buffer:
                 rows.append(_row(buffer))
@@ -300,14 +337,9 @@ def _rows(text):
                 raise _ParseError(f"a row inside the {open_label} label's block: {line[:80]!r}")
             labels[-1][open_label] = f"{labels[-1][open_label]} {line}"
             continue
-        buffer.append(line)
-        try:
-            row = _row(buffer)
-        except _ParseError:
-            continue  # not complete yet: a wrapped asset name or amount
-        rows.append(row)
-        labels.append({})
-        buffer = []
+        add_row_line(line)
+    if carried:
+        settle_page_break()
     if not seen_table or in_header:
         raise _ParseError("no transaction table")
     if buffer:

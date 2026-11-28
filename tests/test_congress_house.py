@@ -201,6 +201,47 @@ def test_a_row_inside_a_label_block_is_parse_error_not_a_guess():
     assert parse_ptr(text) == FilingResult("parse_error")
 
 
+PAGE_BREAK = "Filing ID #20034099\n" + HEADER
+FIRST_ROW = "SP Rivian Automotive (RIVN) [ST]\nP 02/17/2026 03/17/2026 $1,001 - $15,000\n\nFiling Status: New\n"
+COMMENT = "Comments: Spouse received restricted stock units. They can only be sold in trading windows after earnings"
+
+
+@pytest.mark.parametrize("footer_gap", ["", "\n"])  # a blank line before the page footer changes nothing
+def test_a_label_wrapped_across_a_page_break_keeps_its_tail(footer_gap):
+    text = ptr(FIRST_ROW + COMMENT + "\n" + footer_gap + PAGE_BREAK + "calls to prevent insider trading.\n\n"
+               "SP Pinterest, Inc. Class A Common Stock\n(PINS) [ST]\nS 06/11/2026 06/11/2026 $15,001 -\n$50,000\n"
+               "Filing Status: New\nDescription: one\n")
+    first, second = parse_ptr(text).transactions
+    assert first.description is None and second.description == "one"
+    assert (second.owner, second.asset_name, second.ticker) == ("SP", "Pinterest, Inc. Class A Common Stock", "PINS")
+
+
+def test_a_description_tail_after_a_page_break_then_a_row():
+    text = ptr(FIRST_ROW.replace("Filing Status: New\n", "Filing Status: New\nDescription: a long one that wraps\n")
+               + PAGE_BREAK + "onto the next page.\n\nSP B Corp (BB) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\n\n"
+               "Filing Status: New\n")
+    first, second = parse_ptr(text).transactions
+    assert first.description == "a long one that wraps onto the next page."
+    assert (second.owner, second.asset_name) == ("SP", "B Corp")
+
+
+@pytest.mark.parametrize("next_row", [
+    "SP Pinterest, Inc. Class A Common Stock\n(PINS) [ST]\nS 06/11/2026 06/11/2026 $1,001 - $15,000\n",
+    "SP Pinterest, Inc. Class A Common Stock (PINS) [ST] S 06/11/2026 06/11/2026 $1,001 - $15,000\n",
+])
+def test_a_row_that_starts_a_page_right_after_a_label_is_a_row(next_row):
+    text = ptr(FIRST_ROW + "Description: complete.\n" + PAGE_BREAK + next_row + "\nFiling Status: New\n")
+    first, second = parse_ptr(text).transactions
+    assert first.description == "complete."
+    assert (second.owner, second.ticker) == ("SP", "PINS")
+
+
+def test_a_block_after_a_page_break_that_could_be_either_is_parse_error():
+    text = ptr(FIRST_ROW + "Description: complete.\n" + PAGE_BREAK + "SP Odd Holding S 06/11/2026 06/11/2026 $1,001 -"
+               " $15,000\n\nmore name [ST]\n\nFiling Status: New\n")
+    assert parse_ptr(text) == FilingResult("parse_error")
+
+
 def test_a_short_description_does_not_swallow_the_next_row():
     text = ptr("A Corp (AA) [ST] P 1/2/2026 1/5/2026 $1,001 - $15,000\n\nFiling Status: New\nDescription: short\n\n"
                "Mercato Partners Traverse IV QP, LP\n(GLAS Funds, LP) [HN]\nS 1/2/2026 1/5/2026 $1,001 - $15,000\n\n"
