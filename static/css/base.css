@@ -54,3 +54,7 @@ html, body {
 .mono {
   font-family: var(--font-mono);
 }
+
+.season p + p {
+  margin-top: 8px;
+}

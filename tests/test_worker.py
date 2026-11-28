@@ -266,10 +266,11 @@ def test_cli_missing_database_exits_2_without_creating(tmp_path):
     assert not path.exists()
 
 
-def test_cli_db_is_required():
-    result = subprocess.run([sys.executable, "worker.py"], check=False, cwd=ROOT, env=NO_KEYS,
-                            capture_output=True, text=True, timeout=60)
+def test_cli_season_needs_db():
+    result = subprocess.run([sys.executable, "worker.py", "--season", "config/season-dev.toml"], check=False,
+                            cwd=ROOT, env=NO_KEYS, capture_output=True, text=True, timeout=60)
     assert result.returncode == 2
+    assert result.stderr == "error: --season needs --db\n"
 
 
 def test_import_starts_nothing():

@@ -1,24 +1,73 @@
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+import app as app_module
+import config
 from app import create_app
+from engine.season import init_test_season
 
 ROOT = Path(__file__).resolve().parent.parent
+REAL_FILE = ROOT / "config" / "season.toml"
 
 
 @pytest.fixture
-def client():
-    return create_app().test_client()
+def real(monkeypatch):
+    monkeypatch.setattr(config, "SEASON", "real")
+
+
+@pytest.fixture
+def client(real):
+    return create_app(lambda: datetime(2026, 12, 1, tzinfo=UTC)).test_client()
+
+
+@pytest.fixture
+def test_season(tmp_path, monkeypatch):
+    paths = (tmp_path / "season-test.toml", tmp_path / "test.db")
+    monkeypatch.setattr(config, "SEASON", "test")
+    monkeypatch.setattr(app_module, "season_paths", lambda name: paths if name == "test" else None)
+    return paths
 
 
 def test_home_page_says_season_not_started(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert "The season has not started" in response.get_data(as_text=True)
+    html = response.get_data(as_text=True)
+    assert "Active season: 2027" in html
+    assert 'Start: <span class="mono">2027-01-04 09:30</span> ET' in html
+    assert "The season has not started." in html
+
+
+def test_home_page_real_season_running(real):
+    html = create_app(lambda: datetime(2027, 1, 4, 14, 30, tzinfo=UTC)).test_client().get("/").get_data(as_text=True)
+    assert "The season is running." in html and "has not started" not in html
+
+
+def test_home_page_shows_test_season(test_season):
+    season_file, db_path = test_season
+    init_test_season(season_file, db_path, REAL_FILE, datetime(2026, 12, 1, 14, 7, tzinfo=UTC))
+    before = sorted(season_file.parent.iterdir())
+    for now, text in ((datetime(2026, 12, 1, 14, 6, 59, tzinfo=UTC), "The season has not started."),
+                      (datetime(2026, 12, 1, 14, 7, tzinfo=UTC), "The season is running.")):
+        html = create_app(lambda now=now: now).test_client().get("/").get_data(as_text=True)
+        assert "Active season: test" in html
+        assert 'Start: <span class="mono">2026-12-01 09:07</span> ET' in html
+        assert text in html
+    assert sorted(season_file.parent.iterdir()) == before
+
+
+def test_home_page_test_season_not_initialised(test_season):
+    season_file, _db_path = test_season
+    response = create_app().test_client().get("/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Season test is not initialised." in html
+    assert "Active season" not in html
+    assert list(season_file.parent.iterdir()) == []
 
 
 def test_home_page_links_base_css(client):
@@ -38,12 +87,15 @@ def test_create_app_without_env_file_or_keys(tmp_path):
     # Copy the app into a folder with no .env and run it with an empty environment.
     for name in ("app.py", "config.py"):
         shutil.copy(ROOT / name, tmp_path / name)
-    for name in ("templates", "static"):
-        shutil.copytree(ROOT / name, tmp_path / name)
+    for name in ("templates", "static", "engine"):
+        shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "config").mkdir()
+    shutil.copy(REAL_FILE, tmp_path / "config" / "season.toml")
     code = (
         "from app import create_app\n"
         "r = create_app().test_client().get('/')\n"
         "assert r.status_code == 200, r.status_code\n"
+        "assert 'Active season: 2027' in r.get_data(as_text=True)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -54,3 +106,4 @@ def test_create_app_without_env_file_or_keys(tmp_path):
         text=True,
     )
     assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "data").exists()

@@ -19,7 +19,10 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Check the interpreter: `venv/bin/python check_python.py`
 - Check market data with the real keys: `venv/bin/python scripts/check_data.py`
 - Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`
-- Run the worker (scheduler): `venv/bin/python worker.py --db PATH [--season config/season.toml]`
+- Run the worker (scheduler): `venv/bin/python worker.py [--db PATH [--season config/season.toml]]` (without `--db`: the active season, `SEASON` in `.env`)
+- Initialise, reset (test season only) or report on the active season: `venv/bin/python scripts/season.py init|reset|report [--db PATH [--season FILE]]`
+- Start, stop or check the app and the worker: `venv/bin/python scripts/ops.py start|stop|status [app|worker] [--port N]`
+- Run the test season before 2027, and switch to the real season: see `docs/TEST-RUN.md`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
 - Try the example strategy in dev: see `docs/RUNNER.md`
 - How AI strategies' model replies become orders, and the AI crypto strategy: see `docs/AI-DECISIONS.md`
