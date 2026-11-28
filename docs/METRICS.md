@@ -42,10 +42,12 @@ missing price uses, in order:
 
 1. **last good**: the price of the newest earlier non-missed snapshot whose
    price row for the same symbol and asset class came from a quote;
-2. **average cost**: with no last good price, the position's ledger average
-   cost (cost basis / quantity; when several competitors hold the never-priced
-   symbol, their total cost basis / total quantity, so there is still one
-   price). SPY's average cost is never used for the benchmark;
+2. **average cost**: with no last good price, each position is valued at its
+   own ledger cost basis (its average cost times its quantity, exactly), so no
+   competitor's value depends on what another paid. The one stored price row
+   holds the holders' total cost basis / total quantity: with one holder that
+   is its average cost; with several it is informational only. SPY's average
+   cost is never used for the benchmark;
 3. for SPY with neither, SPY has no price row in that snapshot and the
    benchmark has no value there.
 
@@ -136,5 +138,6 @@ is no baseline or SPY price. A second run in the same minute prints
 `snapshot <at UTC ISO> already recorded`. It takes no time option.
 
 Exit codes: 0 for a stored or already recorded snapshot; 1 when refused
-(outside the season) or for a database schema version mismatch; 2 for bad
+(outside the season), for a database schema version mismatch, or when the
+database fails while the snapshot is taken (for example it stays locked); 2 for bad
 arguments, a missing or mismatched database or a bad season file.

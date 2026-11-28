@@ -360,6 +360,16 @@ def test_never_priced_position_uses_average_cost(tmp_path):
     assert result.status == "stale"
 
 
+def test_several_holders_at_average_cost_are_each_valued_at_their_own_cost(tmp_path):
+    db, clock, market, valuer = setup(tmp_path)
+    buy(db, clock, C, "BTC/USD", 1, "100.00", "crypto")  # 100.25 with slippage: cost 10025
+    buy(db, clock, "ai-openai-crypto", "BTC/USD", 1, "200.00", "crypto")  # 200.50: cost 20050
+    result = take(valuer, clock, market, ny(2027, 1, 4, 16), {("SPY", "stock"): "505.00"})
+    assert competitor_row(db, result.valuation_id, C) == (9989975, 10025, 10000000, 1, 1)
+    assert competitor_row(db, result.valuation_id, "ai-openai-crypto") == (9979950, 20050, 10000000, 1, 1)
+    assert prices(db, result.valuation_id)[("BTC/USD", "crypto")] == (D("150.375"), "average_cost", 1)
+
+
 def test_stock_and_crypto_with_one_symbol_never_share_a_price(tmp_path):
     db, clock, market, valuer = setup(tmp_path)
     buy(db, clock, A, "XYZ", 10, "100.00")
@@ -637,3 +647,19 @@ def test_snapshot_command_uses_build_market_data(cmd, monkeypatch, tmp_path):
     assert seen == [cmd.clock]
     assert out[0].startswith("warning: ALPACA_KEY1")
     assert out[1] == "snapshot 2027-01-04T21:00:00+00:00 stale"
+
+
+def test_snapshot_command_database_failure_exits_1(cmd):
+    season_cmd.main(["snapshot", "--db", str(cmd.db)], lambda line: None, cmd.clock, cmd.market)  # tables exist
+    cmd.clock.now = ny(2027, 1, 4, 16, 5)
+    blocker = sqlite3.connect(cmd.db, timeout=0)
+    blocker.execute("BEGIN IMMEDIATE")
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("engine.ledger.BUSY_TIMEOUT_MS", 50)
+            code, out = cmd("snapshot", "--db", str(cmd.db))
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert code == 1
+    assert out == ["error: database is locked"]

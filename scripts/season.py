@@ -11,6 +11,7 @@ season database is never reset. report changes nothing. snapshot values every
 competitor now and stores it (see docs/METRICS.md); it never trades.
 """
 import argparse
+import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +39,7 @@ RECENT = 5
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(description="Initialise, reset or report on the active season.")
+    parser = argparse.ArgumentParser(description="Initialise, reset, report on or snapshot the active season.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="initialise the active season")
     commands.add_parser("reset", help="archive the test season and start a fresh one")
@@ -168,7 +169,7 @@ def main(argv=None, out=print, clock=None, market_data=None):
             return 1
         try:
             return snapshot(valuer, season, out)
-        except ValueError as exc:  # outside the season
+        except (ValueError, sqlite3.Error) as exc:  # outside the season, or the database failed (locked)
             out(one_line(f"error: {exc}"))
             return 1
     command = init if args.command == "init" else reset

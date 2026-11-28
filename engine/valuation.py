@@ -242,9 +242,12 @@ class Valuer:
                 cash_cents, positions = holdings[c.id]
                 positions_cents = 0
                 stale = False
-                for symbol, asset_class, quantity, _cost in positions:
+                for symbol, asset_class, quantity, cost in positions:
                     price, _quote_at, source = prices[(symbol, asset_class)]
-                    positions_cents += int((quantity * price * 100).to_integral_value(ROUND_HALF_UP))
+                    if source == "average_cost":  # its own cost basis, exact: never another holder's cost
+                        positions_cents += cost
+                    else:
+                        positions_cents += int((quantity * price * 100).to_integral_value(ROUND_HALF_UP))
                     stale = stale or source != "quote"
                 competitors.append({
                     "competitor_id": c.id, "cash_cents": cash_cents,
@@ -348,7 +351,8 @@ class Valuer:
             if row is not None:
                 prices[key] = (Decimal(row[0]), None, "last_good")
                 continue
-            # Never priced: the holders' average cost (one price for everyone holding it).
+            # Never priced: each position is valued at its own cost basis. The stored row is the
+            # holders' pooled average cost (their own average cost when there is one holder).
             held = [(q, cost) for _cash, positions in holdings.values()
                     for s, ac, q, cost in positions if (s, ac) == key]
             if held:
