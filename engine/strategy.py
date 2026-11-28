@@ -180,6 +180,17 @@ class RunContext:
     state: StateStore
     llm: Any = None  # an object with complete_json(...) (llm.client.LLMClient), or None
     rejections: list = field(default_factory=list)  # (seq, item JSON text, reason), filled by reject
+    reports: list = field(default_factory=list)  # the report's JSON text, set by report (at most one)
+
+    def report(self, value):
+        """Set this run's report; a later call replaces an earlier one.
+
+        `value` takes the state store's types (Decimal round-trips exactly); any
+        other type, a float included, raises TypeError here. Saved with the run's
+        orders, only when `run` succeeds.
+        """
+        text = json.dumps(_encode(value))
+        self.reports[:] = [text]
 
     def reject(self, seq, item, reason):
         """Record that item `seq` of this run's decision was refused.

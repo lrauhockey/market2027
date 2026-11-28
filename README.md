@@ -28,3 +28,4 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
 - Try the example strategy in dev: see `docs/RUNNER.md`
 - How AI strategies' model replies become orders, and the AI crypto, AI stock and trailing stop strategies: see `docs/AI-DECISIONS.md`
+- The oversold strategy (Williams %R scan, exits, scan reports): see `docs/OVERSOLD.md`
