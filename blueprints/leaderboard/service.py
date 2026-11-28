@@ -266,8 +266,13 @@ def _reply(conn, competitor_id, run_id):
     return None if row is None else row[0]
 
 
+def _printable(text):
+    # A lone surrogate (a JSON escape in a model reply) cannot be encoded into the page: escape it.
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _text(value):
-    return value if isinstance(value, str) and value else None
+    return _printable(value) if isinstance(value, str) and value else None
 
 
 def model_reason(reply, symbol, side):
@@ -301,11 +306,11 @@ def report_reason(report, symbol, seq):
     if kind == "exits":
         for h in report.get("holdings") or []:
             if isinstance(h, dict) and h.get("symbol") == symbol and h.get("outcome") == "sell":
-                return f"exit: {h.get('reason')}"
+                return _printable(f"exit: {h.get('reason')}")
     elif kind == "scan":
         for c in report.get("candidates") or []:
             if isinstance(c, dict) and c.get("symbol") == symbol and c.get("outcome") == "buy":
-                return f"oversold scan: rank {c.get('rank')}, Williams %R {c.get('williams_r')}"
+                return _printable(f"oversold scan: rank {c.get('rank')}, Williams %R {c.get('williams_r')}")
     elif kind == "checks":
         for o in report.get("orders") or []:
             if isinstance(o, dict) and o.get("seq") == seq:

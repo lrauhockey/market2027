@@ -47,7 +47,9 @@ What a page shows when it cannot read:
   no traceback: `ValueError` (the season and database do not match, for
   example a database of another season file), `RuntimeError` (the schema
   version) or `sqlite3.Error` (for example locked). A season file that cannot be
-  loaded is shown the same way.
+  loaded is shown the same way. The schema version is checked where the ledger
+  is opened, so on the competitor pages only: the leaderboard reads through
+  `engine.metrics`, which does not check it.
 
 ## Header and status lines
 Both pages start with the same two cards.
@@ -133,7 +135,9 @@ that applies:
 4. Otherwise `—` (also for trailing-stop checks fills from before the `checks`
    report existed).
 
-All text from models, reports and errors is HTML-escaped.
+All text from models, reports and errors is HTML-escaped, and wraps so a long
+token never widens the page. A lone surrogate in a reason (a JSON `\ud800`
+escape in a reply) is shown escaped as `\ud800`, never an error.
 
 ## Number formats
 Pure functions in `service.py`, used by both pages; no value is converted to

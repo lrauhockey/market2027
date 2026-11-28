@@ -517,6 +517,21 @@ def test_another_competitors_call_with_the_same_run_id_is_not_used(tmp_path):
     assert "WRONG" not in page and "Services revenue keeps compounding" in page
 
 
+def test_a_lone_surrogate_in_a_reason_is_escaped(tmp_path):
+    season_file, db, _season = seeded(tmp_path)
+    # Plain ASCII text holding a JSON escape: parse_reply turns it into a lone surrogate.
+    trades = '{"trades": [{"symbol": "AAPL", "action": "buy", "reason": "bad \\ud800 text"}]}'
+    pick = '{"symbol": "KO", "reason": "pick \\udfff text"}'
+    execute(db, "UPDATE llm_calls SET reply = ? WHERE competitor_id = 'ai-claude-stocks'", (trades,))
+    execute(db, "UPDATE llm_calls SET reply = ? WHERE competitor_id = 'trailing-stop'", (pick,))
+    c = client(db, season_file)
+    assert "bad \\ud800 text" in reasons(c, "ai-claude-stocks")
+    assert "pick \\udfff text" in reasons(c, "trailing-stop")
+    assert service.model_reason(trades, "AAPL", "buy") == "bad \\ud800 text"
+    assert service.report_reason({"kind": "exits", "holdings": [
+        {"symbol": "A", "outcome": "sell", "reason": "\ud800"}]}, "A", 0) == "exit: \\ud800"
+
+
 def test_an_unparseable_reply_gives_no_reason(tmp_path):
     season_file, db, _season = seeded(tmp_path)
     execute(db, "UPDATE llm_calls SET reply = 'I would buy AAPL' WHERE competitor_id = 'ai-claude-stocks'")
@@ -643,6 +658,10 @@ def test_base_css_keeps_colour_literals_in_root():
     assert re.search(r"\.table-wrap\s*\{[^}]*overflow-x:\s*auto", css)
     assert "@media (max-width: 600px)" in css
     assert re.search(r"\.chart-svg\s*\{[^}]*width:\s*100%", css)
+    # Outside text (run errors, model reasons) wraps, so a long token never widens the page.
+    assert re.search(r"\.errors li\s*\{[^}]*overflow-wrap:\s*anywhere", css)
+    assert re.search(r"td\.error-text\s*\{[^}]*overflow-wrap:\s*anywhere", css)
+    assert "color-scheme: dark" in css
 
 
 # ---- seed command (AC 11) ----

@@ -2,6 +2,7 @@
    Color literals belong only in :root; every rule below uses var(--...). */
 
 :root {
+  color-scheme: dark;
   --surface-base:       #121212;
   --surface-elevated-1: #1E1E1E;
   --surface-elevated-2: #272727;
@@ -39,7 +40,7 @@ html, body {
 }
 
 .container {
-  max-width: 960px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 32px 16px;
 }
@@ -53,6 +54,11 @@ html, body {
 
 .mono {
   font-family: var(--font-mono);
+}
+
+.season p,
+.error-line {
+  overflow-wrap: anywhere;
 }
 
 .season p + p {
@@ -97,6 +103,10 @@ h3 {
   color: var(--text-muted);
 }
 
+.secondary {
+  color: var(--text-secondary);
+}
+
 .status p + p,
 .competitor p {
   margin-top: 8px;
@@ -133,7 +143,7 @@ table.data {
 
 table.data th,
 table.data td {
-  padding: 6px 10px;
+  padding: 6px 8px;
   text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--border-subtle);
@@ -142,6 +152,13 @@ table.data td {
 table.data th {
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data td.name {
+  white-space: normal;
+  min-width: 190px;
 }
 
 table.data th.num,
@@ -156,7 +173,9 @@ table.data tbody tr:hover {
 table.data td.reason,
 table.data td.error-text {
   white-space: normal;
+  overflow-wrap: anywhere;
   min-width: 200px;
+  max-width: 480px;
 }
 
 .benchmark-row td {
@@ -174,6 +193,10 @@ table.data td.error-text {
 
 .errors {
   list-style: none;
+}
+
+.errors li {
+  overflow-wrap: anywhere;
 }
 
 .errors li + li {
@@ -199,6 +222,10 @@ table.data td.error-text {
   font-weight: 600;
 }
 
+.measures + .table-wrap {
+  margin-top: 16px;
+}
+
 .run-counts {
   margin-bottom: 12px;
 }
@@ -211,6 +238,10 @@ table.data td.error-text {
   gap: 4px 16px;
   margin-bottom: 12px;
   color: var(--text-secondary);
+}
+
+.legend input {
+  accent-color: var(--color-info-base);
 }
 
 .legend label {
@@ -267,5 +298,10 @@ table.data td.error-text {
 
   .card {
     padding: 12px;
+  }
+
+  table.data td.name {
+    min-width: 0;
+    max-width: 140px;
   }
 }

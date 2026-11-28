@@ -7,7 +7,7 @@
 {% set b = page.benchmark %}
 <div class="card">
   <h2>Leaderboard</h2>
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Leaderboard table">
     <table class="data">
       <thead>
         <tr>
@@ -20,7 +20,7 @@
       <tbody>
         <tr class="benchmark-row" data-row="benchmark">
           <td class="mono">—</td>
-          <td>S&amp;P 500 (SPY) <span class="badge badge-info">benchmark</span></td>
+          <td class="name">S&amp;P 500 (SPY) <span class="badge badge-info">benchmark</span></td>
 {% if b.value is none %}
           <td class="mono num" data-col="value">not started</td><td class="mono num" data-col="return">—</td>
           <td class="mono num">—</td><td class="mono num" data-col="drawdown">—</td>
@@ -36,9 +36,9 @@
 {% for r in page.rows %}
         <tr data-competitor="{{ r.competitor_id }}">
           <td class="mono" data-col="rank">{{ loop.index }}</td>
-          <td>
+          <td class="name">
             <a href="{{ url_for('leaderboard.competitor', competitor_id=r.competitor_id) }}">{{ r.name }}</a>
-            <span class="muted">{{ r.market }}</span>
+            <span class="secondary">{{ r.market }}</span>
             {% if not r.implemented %}<span class="badge badge-muted">not implemented</span>{% endif %}
             {% if r.stale %}<span class="badge badge-warning">stale</span>{% endif %}
           </td>

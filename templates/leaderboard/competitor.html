@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 
+{% block title %}{% if page %}{{ page.row.name }} ({{ page.row.market }}) · {% endif %}Market 2027{% endblock %}
+
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
 {% include "leaderboard/_season.html" %}
@@ -9,7 +11,7 @@
 <div class="card competitor">
   <h1>{{ r.name }}</h1>
   <p>
-    <span class="muted">{{ r.market }} · {{ r.source }}</span>
+    <span class="secondary">{{ r.market }} · {{ r.source }}</span>
     {% if r.implemented %}<span class="badge badge-success">implemented</span>{% else %}<span class="badge badge-muted">not implemented</span>{% endif %}
     {% if r.stale %}<span class="badge badge-warning">stale</span>{% endif %}
   </p>
@@ -34,7 +36,7 @@
 <div class="card">
   <h2>Positions</h2>
 {% if page.positions %}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Positions table">
     <table class="data positions">
       <thead><tr><th>Symbol</th><th>Asset class</th><th class="num">Quantity</th><th class="num">Average cost</th><th class="num">Cost basis</th></tr></thead>
       <tbody>
@@ -57,7 +59,7 @@
 <div class="card">
   <h2>Trades</h2>
 {% if page.trades %}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Trades table">
     <table class="data trades">
       <thead><tr><th>Time</th><th>Side</th><th>Symbol</th><th>Asset class</th><th class="num">Quantity</th><th class="num">Price</th><th class="num">Gross</th><th class="num">Realized P&amp;L</th><th>Schedule</th><th>Reason</th></tr></thead>
       <tbody>
@@ -87,7 +89,7 @@
     <span class="badge badge-{{ badges.get(status, 'muted') }}">{{ status }}</span> <span class="mono">{{ count|int }}</span>
   {% endfor %}
   </p>
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Runs table">
     <table class="data runs">
       <thead><tr><th class="num">Run</th><th>Schedule</th><th>Slot</th><th>Status</th><th class="num">Orders</th><th>Error</th></tr></thead>
       <tbody>
@@ -134,7 +136,7 @@
     <div><dt>Position size</dt><dd class="mono">{{ report.position_size|money }}</dd></div>
     <div><dt>Counts</dt><dd class="mono">{% for reason, count in (report.counts or {}).items() %}{{ reason }} {{ count|int }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
   </dl>
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Scan candidates table">
     <table class="data candidates">
       <thead><tr><th class="num">Rank</th><th>Symbol</th><th class="num">Williams %R</th><th class="num">EMA</th><th>Trend confirmed</th><th class="num">Close</th><th>Quality</th><th class="num">Score</th><th>Outcome</th></tr></thead>
       <tbody>
