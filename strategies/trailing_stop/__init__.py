@@ -4,7 +4,8 @@
 `picker` slot for one symbol when fewer than 3 stocks are held and buys 20% of
 starting cash. `checks` (every 5 minutes in market hours) runs `rules.check` on
 each holding: adds at -20% and -15%, exits at -25% and -10%, and a 5% trail from
-+10%. Orders are matched to their outcome at the next run through the runner's
++10%. A checks run that orders reports each order's rule reason (`Step.reason`).
+Orders are matched to their outcome at the next run through the runner's
 order key. See docs/AI-DECISIONS.md.
 """
 from datetime import time
@@ -151,7 +152,7 @@ class TrailingStop(Strategy):
         _initial, add_15, add_20 = self.sizes(account.starting_cash())
         slip = Decimal(account.slippage_bps(ASSET_CLASS)) / 10000
         cash = account.cash()
-        sells = []
+        sells = []  # (Order, reason)
         buys = []  # (Order, kind)
         for p in sorted(mine, key=lambda p: p["symbol"]):
             symbol = p["symbol"]
@@ -166,14 +167,18 @@ class TrailingStop(Strategy):
                 cash -= step.notional
                 buys.append((Order(symbol, ASSET_CLASS, "buy", notional=step.notional), step.reason))
             elif step.action == "sell_all":
-                sells.append(Order(symbol, ASSET_CLASS, "sell", quantity=p["quantity"]))
+                sells.append((Order(symbol, ASSET_CLASS, "sell", quantity=p["quantity"]), step.reason))
             ladders[symbol] = {**ladders[symbol], "trailing": step.ladder.trailing, "high": step.ladder.high}
         context.state.set("ladders", ladders)
         context.state.set("pending", [
             {"order_key": f"{context.competitor_id}:{context.run_id}:{len(sells) + i}", "symbol": order.symbol,
              "kind": kind}
             for i, (order, kind) in enumerate(buys)])
-        return sells + [order for order, _kind in buys]
+        ordered = sells + buys
+        if ordered:
+            context.report({"kind": "checks", "orders": [
+                {"seq": seq, "symbol": order.symbol, "reason": reason} for seq, (order, reason) in enumerate(ordered)]})
+        return [order for order, _reason in ordered]
 
 
 def _ladder(entry_price):

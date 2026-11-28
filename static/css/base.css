@@ -2,6 +2,7 @@
    Color literals belong only in :root; every rule below uses var(--...). */
 
 :root {
+  color-scheme: dark;
   --surface-base:       #121212;
   --surface-elevated-1: #1E1E1E;
   --surface-elevated-2: #272727;
@@ -39,7 +40,7 @@ html, body {
 }
 
 .container {
-  max-width: 960px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 32px 16px;
 }
@@ -55,6 +56,252 @@ html, body {
   font-family: var(--font-mono);
 }
 
+.season p,
+.error-line {
+  overflow-wrap: anywhere;
+}
+
 .season p + p {
   margin-top: 8px;
+}
+
+/* ---- layout ---- */
+
+.container > * + * {
+  margin-top: 16px;
+}
+
+.nav a {
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+a {
+  color: var(--color-info-base);
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+h3 {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin: 16px 0 8px;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.secondary {
+  color: var(--text-secondary);
+}
+
+.status p + p,
+.competitor p {
+  margin-top: 8px;
+}
+
+/* ---- badges ---- */
+
+.badge {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.badge-success { background: var(--color-success-bg); color: var(--color-success-base); }
+.badge-danger  { background: var(--color-danger-bg);  color: var(--color-danger-base); }
+.badge-warning { background: var(--color-warning-bg); color: var(--color-warning-base); }
+.badge-info    { background: var(--color-info-bg);    color: var(--color-info-base); }
+.badge-muted   { background: var(--surface-elevated-2); color: var(--text-muted); }
+
+/* ---- tables ---- */
+
+.table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+table.data th,
+table.data td {
+  padding: 6px 8px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+table.data th {
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data td.name {
+  white-space: normal;
+  min-width: 190px;
+}
+
+table.data th.num,
+table.data td.num {
+  text-align: right;
+}
+
+table.data tbody tr:hover {
+  background: var(--surface-elevated-2);
+}
+
+table.data td.reason,
+table.data td.error-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 200px;
+  max-width: 480px;
+}
+
+.benchmark-row td {
+  font-weight: 600;
+}
+
+.positive { color: var(--color-success-base); }
+.negative { color: var(--color-danger-base); }
+
+.error-line {
+  color: var(--color-danger-base);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.errors {
+  list-style: none;
+}
+
+.errors li {
+  overflow-wrap: anywhere;
+}
+
+.errors li + li {
+  margin-top: 6px;
+}
+
+/* ---- measures ---- */
+
+.measures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.measures dt {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.measures dd {
+  font-weight: 600;
+}
+
+.measures + .table-wrap {
+  margin-top: 16px;
+}
+
+.run-counts {
+  margin-bottom: 12px;
+}
+
+/* ---- chart ---- */
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+}
+
+.legend input {
+  accent-color: var(--color-info-base);
+}
+
+.legend label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--surface-base);
+  border-radius: var(--radius);
+}
+
+.chart-labels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+.series,
+.swatch line {
+  stroke-width: 2;
+}
+
+.series polyline,
+.swatch line {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.line-benchmark { stroke: var(--text-primary); fill: var(--text-primary); stroke-width: 3; }
+.swatch line.line-benchmark { stroke-width: 3; }
+.line-color-0 { stroke: var(--color-info-base); fill: var(--color-info-base); }
+.line-color-1 { stroke: var(--color-success-base); fill: var(--color-success-base); }
+.line-color-2 { stroke: var(--color-warning-base); fill: var(--color-warning-base); }
+.line-color-3 { stroke: var(--color-danger-base); fill: var(--color-danger-base); }
+.line-color-4 { stroke: var(--text-secondary); fill: var(--text-secondary); }
+.line-dash-1 { stroke-dasharray: 8 4; }
+.line-dash-2 { stroke-dasharray: 2 4; }
+
+/* ---- phone width ---- */
+
+@media (max-width: 600px) {
+  .container {
+    padding: 16px 8px;
+  }
+
+  .card {
+    padding: 12px;
+  }
+
+  table.data td.name {
+    min-width: 0;
+    max-width: 140px;
+  }
 }
