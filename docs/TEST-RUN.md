@@ -39,6 +39,7 @@ venv/bin/python scripts/season.py init
 venv/bin/python scripts/ops.py start
 venv/bin/python scripts/ops.py status
 venv/bin/python scripts/season.py report
+venv/bin/python scripts/season.py snapshot
 ```
 
 - `ops.py start [app|worker] [--port N]` starts the app (port 5080 by default)
@@ -50,6 +51,10 @@ venv/bin/python scripts/season.py report
 - `season.py report` prints each competitor's cash, positions, 5 latest fills
   and 5 latest runs. It changes nothing. `--db PATH [--season FILE]` reports on
   another database, for example an archive.
+- `season.py snapshot` values every competitor now and stores the snapshot
+  (`docs/METRICS.md`), then prints each value and the SPY benchmark. It never
+  trades. A second run in the same minute prints `already recorded`. It takes
+  the same `--db PATH [--season FILE]` as `report`.
 - Output is appended to `logs/app.log` and `logs/worker.log`.
 - To dry-run one strategy in the test clone, give both files:
   `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db data/test.db --season data/season-test.toml`.
@@ -74,6 +79,11 @@ database and new runner tables are created when missing. A strategy merged
 after `init` starts trading at its next slot once the worker restarts; its
 earlier slots, and every slot of the time the worker was stopped, are recorded
 `missed` (never replayed).
+
+The same holds for the update that adds valuations: its tables are new tables
+only, created when missing, so no reset is needed. Once the worker restarts it
+takes the 16:00 ET snapshots; the snapshots of the time before it restarted
+(since the test season started) are recorded `missed`, never valued later.
 
 ## When a reset is needed
 

@@ -14,6 +14,7 @@ from engine.runner import RunResult
 from engine.schedule import every_day, market_days
 from engine.season import init_season
 from engine.strategy import Order
+from engine.valuation import Valuer
 from llm.errors import LLMTimeoutError
 from marketdata.calendar import NEW_YORK, MarketCalendar
 from tests.runner_fakes import (
@@ -24,11 +25,12 @@ from tests.runner_fakes import (
     B,
     FakeClock,
     FakeStrategy,
+    FreshQuotes,
     SyncExecutor,
     make_db,
     make_runner,
 )
-from worker import LockedProvider, Worker
+from worker import LockedProvider, Worker, main
 
 BUY = Order("XYZ", "stock", "buy", quantity=10)
 
@@ -252,6 +254,151 @@ def test_locked_provider_serialises_calls():
     assert inner.most == 1
 
 
+# ---- valuations ----
+
+def setup_valued(tmp_path, strategies, now, season=SEASON):
+    db = make_db(tmp_path)
+    clock = FakeClock(now)
+    runner = make_runner(db, strategies, clock, season=season)
+    valuer = Valuer(db, season, FreshQuotes(clock), clock)
+    worker = Worker(runner, runner.registry, season, clock, executor=SyncExecutor(), valuer=valuer)
+    return runner, valuer, worker, clock
+
+
+def valuations(db):
+    conn = sqlite3.connect(db)
+    try:
+        return conn.execute("SELECT at, trigger, status FROM valuations ORDER BY at").fetchall()
+    finally:
+        conn.close()
+
+
+def at16(*day):
+    return ny(*day, 16, 0).astimezone(UTC).isoformat()
+
+
+def test_ticks_across_a_weekend_take_one_snapshot_per_day(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="worker")
+    season = dataclasses.replace(SEASON, start=ny(2027, 1, 8, 9, 30))
+    runner, _valuer, worker, clock = setup_valued(tmp_path, [], ny(2027, 1, 8, 15, 0), season)
+    tick_through(worker, clock, ny(2027, 1, 8, 15, 0), ny(2027, 1, 11, 17, 0))
+    assert valuations(runner.db_path) == [(at16(2027, 1, d), "schedule", "ok") for d in (8, 9, 10, 11)]
+    lines = [r.getMessage() for r in caplog.records if r.name == "worker"]
+    assert f"valuation {at16(2027, 1, 9)} ok" in lines
+    assert sum(line.startswith("valuation ") for line in lines) == 4
+
+
+def test_late_worker_records_earlier_snapshots_missed(tmp_path):
+    runner, _valuer, worker, clock = setup_valued(tmp_path, [], ny(2027, 1, 7, 16, 5))
+    worker.tick()
+    assert valuations(runner.db_path) == [(at16(2027, 1, 4), "schedule", "missed"),
+                                          (at16(2027, 1, 5), "schedule", "missed"),
+                                          (at16(2027, 1, 6), "schedule", "missed"),
+                                          (at16(2027, 1, 7), "schedule", "ok")]
+    for minutes in (1, 30, 600):
+        clock.now = ny(2027, 1, 7, 16, 5) + timedelta(minutes=minutes)
+        worker.tick()
+    assert len(valuations(runner.db_path)) == 4
+
+
+def test_valuation_job_failure_does_not_stop_strategies(tmp_path, caplog):
+    s = FakeStrategy(A)
+    runner, valuer, worker, clock = setup_valued(tmp_path, [s], ny(2027, 1, 4, 9, 50))
+    worker.tick()
+    clock.now = ny(2027, 1, 4, 16, 1)
+
+    def boom(at):
+        raise sqlite3.OperationalError("disk")
+
+    valuer.snapshot_slot = boom
+    worker.tick()
+    assert any("valuation job failed" in r.getMessage() for r in caplog.records)
+    assert valuations(runner.db_path) == []
+    clock.now = ny(2027, 1, 5, 9, 50)
+    worker.tick()
+    assert [st for _, st in statuses(runner)] == ["ok", "ok"]
+
+
+def test_due_valuations_failure_is_logged(tmp_path, caplog):
+    runner, valuer, worker, _clock = setup_valued(tmp_path, [FakeStrategy(A)], ny(2027, 1, 4, 9, 50))
+
+    def broken():
+        raise sqlite3.OperationalError("database is locked")
+
+    valuer.last_scheduled_at = broken
+    worker.tick()
+    assert any("could not compute due valuations" in r.getMessage() for r in caplog.records)
+    assert len(runner.runs(A)) == 1
+
+
+def test_strategy_failure_does_not_stop_valuations(tmp_path):
+    def boom(ctx):
+        raise RuntimeError("boom")
+
+    runner, _valuer, worker, clock = setup_valued(tmp_path, [FakeStrategy(A, action=boom)], ny(2027, 1, 4, 9, 50))
+    worker.tick()
+    real = runner.run_slot
+    runner.run_slot = lambda *args: (_ for _ in ()).throw(OSError("disk"))
+    clock.now = ny(2027, 1, 4, 16, 1)
+    worker.tick()
+    runner.run_slot = real
+    assert [r["status"] for r in runner.runs(A)] == ["error"]
+    assert valuations(runner.db_path) == [(at16(2027, 1, 4), "schedule", "ok")]
+
+
+def test_valuations_run_with_no_implemented_strategy(tmp_path):
+    runner, _valuer, worker, _clock = setup_valued(tmp_path, [], ny(2027, 1, 4, 16, 1))
+    assert runner.registry.implemented() == ()
+    worker.tick()
+    assert valuations(runner.db_path) == [(at16(2027, 1, 4), "schedule", "ok")]
+
+
+def test_manual_snapshot_at_16_00_is_not_retried(tmp_path):
+    runner, valuer, worker, clock = setup_valued(tmp_path, [], ny(2027, 1, 4, 16, 0, 20))
+    assert valuer.snapshot_now().status == "ok"
+    calls = []
+    real = valuer.snapshot_slot
+    valuer.snapshot_slot = lambda at: calls.append(at) or real(at)
+    for minutes in range(1, 30):
+        clock.now = ny(2027, 1, 4, 16, 0) + timedelta(minutes=minutes)
+        worker.tick()
+    assert calls == []
+    assert valuations(runner.db_path) == [(at16(2027, 1, 4), "manual", "ok")]
+    clock.now = ny(2027, 1, 5, 16, 3)
+    worker.tick()
+    assert calls == [ny(2027, 1, 5, 16).astimezone(UTC)]
+
+
+def test_due_valuations_stop_at_the_season_end(tmp_path):
+    season = dataclasses.replace(SEASON, start=ny(2027, 1, 4, 9, 30), end=ny(2027, 1, 5, 12, 0))
+    runner, _valuer, worker, clock = setup_valued(tmp_path, [], ny(2027, 1, 5, 12, 5), season)
+    worker.tick()
+    clock.now = ny(2027, 1, 6, 16, 5)
+    worker.tick()
+    assert valuations(runner.db_path) == [(at16(2027, 1, 4), "schedule", "missed"),
+                                          (ny(2027, 1, 5, 12).astimezone(UTC).isoformat(), "schedule", "ok")]
+
+
+def test_due_valuations_with_new_york_clock_in_repeated_hour(tmp_path):
+    season = dataclasses.replace(SEASON, start=ny(2027, 11, 6, 0, 0))
+    _runner, _valuer, worker, _clock = setup_valued(tmp_path, [], ny(2027, 11, 7, 1, 30))
+    for fold in (0, 1):
+        now = datetime(2027, 11, 7, 1, 30, fold=fold, tzinfo=NEW_YORK)
+        assert worker.due_valuations(now) == worker.due_valuations(now.astimezone(UTC))
+    worker.season = season
+    assert worker.due_valuations(datetime(2027, 11, 7, 1, 30, fold=1, tzinfo=NEW_YORK)) == [
+        ny(2027, 11, 6, 16).astimezone(UTC)]
+
+
+def test_worker_pool_has_a_thread_for_valuations(tmp_path):
+    db = make_db(tmp_path)
+    clock = FakeClock(ny(2027, 1, 4, 9, 0))
+    runner = make_runner(db, [FakeStrategy(A)], clock)
+    worker = Worker(runner, runner.registry, SEASON, clock, valuer=Valuer(db, SEASON, FreshQuotes(clock), clock))
+    assert worker.executor._max_workers == 2
+    worker.shutdown()
+
+
 # ---- the command line ----
 
 NO_KEYS = {"ALPACA_KEY1": "", "ALPACA_SECRET1": "", "PATH": "/usr/bin:/bin"}
@@ -391,3 +538,13 @@ def test_main_bad_models_file_exits_2(tmp_path, monkeypatch, capsys):
         err = capsys.readouterr().err.splitlines()
         assert len(err) == 1 and err[0].startswith("error: ")
         assert str(path) in err[0]
+
+
+def test_main_schema_version_mismatch_exits_2(tmp_path, capsys):
+    db = make_db(tmp_path)
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA user_version = 99")
+    conn.close()
+    assert main(["--db", str(db), "--season", str(ROOT / "config" / "season.toml")]) == 2
+    err = capsys.readouterr().err.splitlines()
+    assert err == ["error: database schema version is 99, this code expects 1"]

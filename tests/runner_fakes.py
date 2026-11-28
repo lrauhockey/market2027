@@ -10,7 +10,8 @@ from engine.runner import Runner
 from engine.schedule import market_days
 from engine.season import init_season, load_season
 from engine.strategy import Strategy
-from marketdata.base import Quote
+from marketdata.base import Bar, MarketDataError, Quote
+from marketdata.calendar import MarketCalendar
 from marketdata.fake import FakeProvider
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,6 +43,39 @@ class FreshQuotes(FakeProvider):
             s: Quote(s, asset_class, Decimal(self.prices[s]), None, None, self.clock(), "fake")
             for s in symbols if s in self.prices
         }
+
+
+class Market:
+    """Market data for valuation tests: quotes returned as set (no checks), counted calls."""
+
+    def __init__(self, quotes=None, bars=None):
+        self.calendar = MarketCalendar()
+        self.quotes = dict(quotes or {})  # {(symbol, asset class): Quote or anything}
+        self.bars = dict(bars or {})  # {symbol: [Bar, ...]}
+        self.failing = set()  # asset classes (and "bars") whose calls raise MarketDataError
+        self.quote_calls = []
+        self.bar_calls = []
+
+    def latest_quotes(self, symbols, asset_class):
+        self.quote_calls.append((tuple(symbols), asset_class))
+        if asset_class in self.failing:
+            raise MarketDataError("quotes down")
+        return {s: self.quotes[(s, asset_class)] for s in symbols if (s, asset_class) in self.quotes}
+
+    def daily_bars(self, symbols, asset_class, start, end):
+        self.bar_calls.append((tuple(symbols), asset_class, start, end))
+        if "bars" in self.failing:
+            raise MarketDataError("bars down")
+        return {s: list(self.bars[s]) for s in symbols if s in self.bars}
+
+
+def quote(symbol, price, at, asset_class="stock"):
+    return Quote(symbol, asset_class, Decimal(price) if isinstance(price, str) else price, None, None, at, "fake")
+
+
+def bar(day, open_):
+    price = Decimal(open_) if isinstance(open_, str) else open_
+    return Bar(day, price, price, price, price, Decimal(1000))
 
 
 class FakeStrategy(Strategy):

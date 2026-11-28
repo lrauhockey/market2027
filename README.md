@@ -21,6 +21,8 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 - Ping every configured model with the real keys: `venv/bin/python scripts/ping_models.py`
 - Run the worker (scheduler): `venv/bin/python worker.py [--db PATH [--season config/season.toml]]` (without `--db`: the active season, `SEASON` in `.env`)
 - Initialise, reset (test season only) or report on the active season: `venv/bin/python scripts/season.py init|reset|report [--db PATH [--season FILE]]`
+- Take an on-demand valuation snapshot (never trades): `venv/bin/python scripts/season.py snapshot [--db PATH [--season FILE]]`
+- Valuation snapshots, the SPY benchmark and the leaderboard measures: see `docs/METRICS.md`
 - Start, stop or check the app and the worker: `venv/bin/python scripts/ops.py start|stop|status [app|worker] [--port N]`
 - Run the test season before 2027, and switch to the real season: see `docs/TEST-RUN.md`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`

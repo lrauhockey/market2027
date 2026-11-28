@@ -11,6 +11,7 @@ Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
 The strategy interface, schedules, runs and the worker are in `docs/RUNNER.md`.
 Read `docs/AI-DECISIONS.md` before touching AI strategies: reply format, validation, rejections.
 The test season, `SEASON` (test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.
+Valuation snapshots, the SPY benchmark and the leaderboard measures are in `docs/METRICS.md`.
 
 Layout: the contest engine (ledger, fills, runner, schedules) lives in `engine/`;
 each strategy lives in `strategies/<name>/` and is registered in
@@ -41,6 +42,7 @@ dev server never starts the scheduler.
 - Run the worker (scheduler): `venv/bin/python worker.py [--db PATH [--season config/season.toml]]`
   (without `--db`: the active season, `SEASON` in `.env`; one worker per database)
 - Initialise, reset (test season only) or report on the active season: `venv/bin/python scripts/season.py init|reset|report [--db PATH [--season FILE]]`
+- Take an on-demand valuation snapshot (never trades): `venv/bin/python scripts/season.py snapshot [--db PATH [--season FILE]]`
 - Start, stop or check the app and the worker: `venv/bin/python scripts/ops.py start|stop|status [app|worker] [--port N]`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`
   (`--list` lists the competitors)
