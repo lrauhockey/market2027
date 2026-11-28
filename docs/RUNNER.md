@@ -168,7 +168,19 @@ running, it runs (via `run_slot`, in time order) every slot since the latest
 one recorded for that schedule, or since the season start. So overdue slots are
 recorded `missed` and recent ones run. A slot refused as `busy` (a manual run
 holds the lock) stops that job, so the next tick retries from it. Each strategy
-has its own thread; a job that fails is logged and the others carry on. Market data is
+has its own thread; a job that fails is logged and the others carry on.
+
+Valuations: the worker also takes the 16:00 ET snapshots (`docs/METRICS.md`),
+through `engine.valuation.Valuer` built from the same season file, database,
+market data and clock (a failure there is one `error:` line and exit 2). Each
+tick, if no valuation job is running, it submits one job that calls
+`snapshot_slot` for every scheduled snapshot time after the newest scheduled
+one (or from the season start) up to now, oldest first, skipping times that
+already have a row (a manual snapshot at 16:00 counts), and logs
+`valuation <at> <status>` for each. The 15-minute rule applies: a snapshot
+15 minutes late or more is recorded `missed` and never replayed. A failing
+valuation job is logged and never stops the strategy jobs, nor they it; it
+runs even when no strategy is implemented. Market data is
 `CachedProvider(AlpacaProvider(...))` behind a lock; with empty Alpaca keys the
 worker warns and every quote is missing. Ctrl-C or SIGTERM waits for runs in
 progress and exits 0. The dev server never starts the worker.
