@@ -1,10 +1,10 @@
 import dataclasses
+import importlib.metadata
 import math
 import subprocess
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-import pandas as pd
 import pytest
 
 from engine.ledger import Ledger, OrderRequest
@@ -242,11 +242,11 @@ def test_trend_confirmed_for_falling_r_only():
 
 
 def test_only_indicators_imports_pandas():
-    found = subprocess.run(["grep", "-rln", "--include=*.py", "-e", "import pandas", "-e", "from pandas", ".",
+    # Bracketed spaces keep this file's own text from matching.
+    found = subprocess.run(["grep", "-rln", "--include=*.py", "-e", "import[ ]pandas", "-e", "from[ ]pandas", ".",
                             "--exclude-dir=venv"], check=False, cwd=ROOT, capture_output=True, text=True)
-    files = sorted(line for line in found.stdout.splitlines() if not line.startswith("./tests/"))
-    assert files == ["./strategies/oversold/indicators.py"]
-    assert pd.__version__ == "3.1.1"
+    assert found.stdout.splitlines() == ["./strategies/oversold/indicators.py"]
+    assert importlib.metadata.version("pandas") == "3.1.1"
 
 
 # ---- schedules, identity, constants ----
