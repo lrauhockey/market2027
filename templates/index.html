@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="card">
-  <p>The season has not started.</p>
+<div class="card season">
+{% if season %}
+  <p>Active season: {{ season.name }}</p>
+  <p>Start: <span class="mono">{{ season.start.strftime("%Y-%m-%d %H:%M") }}</span> ET</p>
+  <p>{% if started %}The season is running.{% else %}The season has not started.{% endif %}</p>
+{% else %}
+  <p>Season {{ name }} is not initialised.</p>
+{% endif %}
 </div>
 {% endblock %}
