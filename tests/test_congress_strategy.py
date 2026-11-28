@@ -394,7 +394,7 @@ def test_ten_positions_block_a_new_buy(tmp_path):
     s = Setup(tmp_path)
     s.follow()
     for i in range(10):
-        s.seed(f"H{i}", 1, "10.00")
+        s.seed(f"H{chr(65 + i)}", 1, "10.00")
     s.publish(filing("1001", date(2026, 12, 20)), tx(1, "AAPL"))
     result = s.mirror()
     assert (result.orders, outcomes(result)) == ((), [("AAPL", "position_limit")])
@@ -404,11 +404,11 @@ def test_nine_positions_take_one_buy_and_a_sell_frees_no_slot(tmp_path):
     s = Setup(tmp_path)
     s.follow()
     for i in range(9):
-        s.seed(f"H{i}", 1, "10.00")
-    s.publish(filing("1001", date(2026, 12, 20)), tx(1, "H0", "sale"), tx(2, "AAPL"), tx(3, "MSFT"))
+        s.seed(f"H{chr(65 + i)}", 1, "10.00")
+    s.publish(filing("1001", date(2026, 12, 20)), tx(1, "HA", "sale"), tx(2, "AAPL"), tx(3, "MSFT"))
     result = s.mirror()
-    assert orders(result) == [("H0", "sell", 1, None, "filled"), ("AAPL", "buy", None, 600000, "filled")]
-    assert outcomes(result) == [("H0", "sell"), ("AAPL", "buy"), ("MSFT", "position_limit")]
+    assert orders(result) == [("HA", "sell", 1, None, "filled"), ("AAPL", "buy", None, 600000, "filled")]
+    assert outcomes(result) == [("HA", "sell"), ("AAPL", "buy"), ("MSFT", "position_limit")]
 
 
 # ---- politician change ----
@@ -548,6 +548,56 @@ def test_no_member_processes_nothing(tmp_path):
     assert (result.status, result.orders) == ("ok", ())
     assert result.report["outcome"] == "no_member" and result.report["member"] is None
     assert s.state("processed") is None and s.source.fetched == []
+
+
+
+class SlowSource(Source):
+    """Each PDF takes eight minutes, on the test's clock."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+
+    def transactions(self, filing):
+        self.clock.now += timedelta(minutes=8)
+        return super().transactions(filing)
+
+
+def test_quote_age_is_measured_after_a_slow_import(tmp_path):
+    s = Setup(tmp_path)
+    s.follow()
+    s.seed("MSFT", 10, "100.00")
+    s.strategy.source = SlowSource(s.clock)
+    s.data.ages = {"AAPL": timedelta(minutes=10), "MSFT": timedelta(minutes=10)}  # 2 minutes old at the run's start
+    s.strategy.source.index.append(filing("1001", date(2026, 12, 20)))
+    s.strategy.source.results["1001"] = FilingResult(PARSED, (tx(1, "AAPL"), tx(2, "MSFT", "sale")))
+    s.clock.now = MIRROR + ONE_MINUTE
+    result = s.runner.run_slot(C, "mirror", MIRROR)
+    assert (result.status, result.orders) == ("ok", ())
+    assert outcomes(result) == [("AAPL", "stale_quote"), ("MSFT", "closing")]
+    assert s.state("closing") == ["MSFT"]
+
+
+class StrictMarket(Market):
+    """Fails the whole call on a symbol Alpaca calls invalid, as Alpaca does (HTTP 400)."""
+
+    def latest_quotes(self, symbols, asset_class):
+        if any("-" in s or s[0].isdigit() for s in symbols):
+            raise MarketDataError("HTTP 400: invalid symbol")
+        return super().latest_quotes(symbols, asset_class)
+
+
+def test_a_ticker_alpaca_cannot_quote_is_no_data_and_others_still_buy(tmp_path):
+    s = Setup(tmp_path)
+    s.data = StrictMarket(s.clock, {"AAPL": "100.00", "BRK.B": "500.00"})
+    s.runner = make_runner(s.db, [s.strategy], s.clock, s.data, s.season, lambda: s.client)
+    s.follow()
+    s.publish(filing("1001", date(2026, 12, 20)), tx(1, "BRK-B"), tx(2, "9988"), tx(3, "AAPL"), tx(4, "BRK.B"))
+    result = s.mirror()
+    assert result.status == "ok"
+    assert outcomes(result) == [("BRK-B", "no_data"), ("9988", "no_data"), ("AAPL", "buy"), ("BRK.B", "buy")]
+    assert s.data.quote_calls[0] == ("AAPL", "BRK.B")
+    assert [o[0] for o in orders(result)] == ["AAPL", "BRK.B"]
 
 
 # ---- skips ----

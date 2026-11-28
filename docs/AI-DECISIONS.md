@@ -514,7 +514,9 @@ add and exit. Data comes from `marketdata/congress/` (`docs/CONGRESS-DATA.md`).
   (member, spouse, joint, dependent child) is mirrored.
 - **Buy** (deciding purchase), first failure wins: `already_held` (no add:
   adds come only from the ladder); `no_data` (no usable quote,
-  `decisions.usable_price`); `stale_quote` (older than the stale limit,
+  `decisions.usable_price`, or a ticker that is not a possible US stock symbol:
+  letters with an optional `.` class suffix, so `BRK.B` is asked for and
+  `BRK-B` or `9988` are not); `stale_quote` (older than the stale limit,
   `decisions.fresh_symbols`); `position_limit` (held stock positions plus
   buys accepted earlier in this run >= 10; sells in this run free no slot);
   `cash` (cash minus earlier accepted buys < the buy; sell proceeds not
@@ -528,7 +530,10 @@ add and exit. Data comes from `marketdata/congress/` (`docs/CONGRESS-DATA.md`).
   it is left for the checks runs (`closing`). A partial sale closes the whole
   position.
 - **Market data**: one `latest_quotes` call per mirror run for the deciding
-  buys not held and the held stocks to sell; none when there are none. A
+  buys not held and the held stocks to sell, leaving out tickers that are not
+  possible US stock symbols (Alpaca fails the whole call on an invalid symbol);
+  none when there are none. Quote age is measured with the clock read after
+  that call, not the run's start, since the import before it can take minutes. A
   `MarketDataError` or store error makes the run `error`: nothing is
   submitted and no state is saved, so the next run processes the same filings
   again. A source outage (`ImportSummary` errors or `blocked`) never fails the

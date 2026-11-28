@@ -9,6 +9,7 @@ pick yet picks first. `checks` (every 5 minutes in market hours) runs the
 trailing stop's ladder (`rules.check`) with adds of 25% and 40% of the initial
 buy, and sells disclosed sales left on the closing list. See docs/AI-DECISIONS.md.
 """
+import re
 from datetime import UTC, time, timedelta
 from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal
 from pathlib import Path
@@ -40,6 +41,9 @@ MIRROR_AT = time(9, 35)  # New York
 CHECK_MINUTES = 5
 MIRRORABLE = ("ST", "EF")  # stock and exchange-traded fund asset codes
 SIDES = {"purchase": "buy", "sale": "sell", "partial_sale": "sell"}
+# A possible US stock symbol (BRK.B included). Alpaca fails the whole quote call on an invalid
+# symbol (BRK-B, 9988), so a filed ticker of another form is never sent: its buy is no_data.
+QUOTABLE = re.compile(r"[A-Z]+(\.[A-Z]+)?")
 
 
 class RefusedPick(ValueError):
@@ -252,9 +256,12 @@ class CongressMirror(Strategy):
             else:
                 item[0]["outcome"] = "superseded"
 
-        need = [t["ticker"] for _e, t, _f, side in decide if (side == "buy") != (t["ticker"] in held)]
+        need = [t["ticker"] for _e, t, _f, side in decide
+                if (side == "buy") != (t["ticker"] in held) and QUOTABLE.fullmatch(t["ticker"])]
         quotes = context.market_data.latest_quotes(need, ASSET_CLASS) if need else {}
-        fresh = set(decisions.fresh_symbols(quotes, need, ASSET_CLASS, now, account.stale_quote_seconds(ASSET_CLASS)))
+        # Quote age at decision time: the import before may have taken minutes.
+        fresh = set(decisions.fresh_symbols(quotes, need, ASSET_CLASS, context.clock(),
+                                            account.stale_quote_seconds(ASSET_CLASS)))
         initial, _add_15, _add_20 = self.sizes(account.starting_cash())
         slip = Decimal(account.slippage_bps(ASSET_CLASS)) / 10000
         cash = account.cash()
