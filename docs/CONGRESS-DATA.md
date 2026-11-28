@@ -69,7 +69,8 @@ Requested:
 - `https://disclosures-clerk.house.gov/public_disc/financial-pdfs/2025FD.zip`:
   HTTP 200, 107,497 bytes, the same `last-modified`.
 - `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/<DocID>.pdf`:
-  HTTP 200, `application/pdf`, for 46 PTRs, among them electronic `20036875`
+  HTTP 200, `application/pdf`, for 57 PTRs (the 46 newest, then 11 more that
+  review round 1 found hard to parse), among them electronic `20036875`
   (3 pages, 12 rows), `20036891` (1 page), `20036848`, and paper `9116403`
   (2 pages, scanned image, no text).
 - `https://disclosures-clerk.house.gov/FinancialDisclosure/ViewSearch`: HTTP
@@ -83,13 +84,29 @@ starting with `8` or `9`: paper filings, scanned, with no text.** In the 60-day
 window on 2026-11-28 there were 80 PTRs, 11 of them paper. The 2025 index has
 515 PTRs, 66 paper.
 
-Electronic PTR text (via `pypdf`) is one table: owner (`SP` spouse, `JT` joint,
-`DC` dependent child, blank for the member), asset with `(TICKER)` and an
+Electronic PTR text (via `pypdf`) is one table: an optional ID column (a
+10-digit number some filers fill in, mostly on amendments; dropped), owner
+(`SP` spouse, `JT` joint, `DC` dependent child, blank for the member), asset
+with `(TICKER)` and an
 `[XX]` asset type code, transaction type, transaction date, notification date
 and an amount range, followed by `Filing Status`, `Subholding Of`,
 `Description`, `Comments` or `Location` lines. The bold labels come out of the
 PDF as the first letter and NUL characters (`F\0\0\0\0\0 S\0\0\0\0\0: New`);
 the parser reads both forms.
+
+How the parser reads the text (`marketdata/congress/house.py`):
+- Lines are pypdf's, in its order. `pdf_text` adds a blank line wherever the
+  next line starts more than 20 points (`BLOCK_GAP`) lower on the page. In the
+  PDFs checked a wrapped line is 10.5 to 12.7 points below the one before, and
+  the next row starts 26.2 or more points below its last label line, so the
+  blank line marks where a row's block ends.
+- A line after a label line, in the same block, continues that label (a
+  wrapped description). If such a line holds an `[XX]` asset code, the filing is
+  `parse_error` rather than a guess.
+- A row can wrap its asset name and its amount, and a page break can split a
+  row: its type, dates and the amount's low half then sit in the middle of the
+  asset name, and the high half after the asset code. Both are put back
+  together.
 
 Real records, stored by `scripts/import_congress.py --db <scratch>/congress.db
 --limit 5` (the run's output, then the stored fields):
@@ -288,16 +305,17 @@ click-through, and the electronic PDFs parse cleanly. This is implemented as
   `Amended`) is stored as written, and an amendment that repeats an earlier
   trade is a row of its own. Nothing reconciles them; S15 decides.
 - **Missing tickers.** Bonds, funds and private holdings usually have no
-  `(TICKER)` (42 of 381 rows in the 46 PDFs checked; 34 of 369 in the delay
+  `(TICKER)` (62 of 753 rows in the 57 PDFs checked; 34 of 369 in the delay
   sample). `ticker` is then `None`. A parenthesis that is not ticker-shaped
   (capital letters, digits, `.` or `-`, no spaces) is kept in the asset name.
-- **Exact amounts give `parse_error`.** Two of the 46 PDFs checked
-  (`20035563`, `20035734`) report a cash amount such as `$344.99` instead of a
-  range. The whole filing is then `parse_error` with no rows and is never
-  re-read.
+- **Exact amounts and the spouse category give `parse_error`.** Of the 57
+  PDFs checked, 53 parsed, 1 is paper and 3 are `parse_error`: `20035563` and
+  `20035734` report a cash amount such as `$344.99` instead of a range, and
+  `20035191` uses the form's `Spouse/DC Over $1,000,000` category. Only
+  `$X - $Y` and `Over $X` are read, so the whole filing is then `parse_error`
+  with no rows and is never re-read.
 - **Filer typos stay as filed**, for example a notification date of
-  2029-04-29 in `20035776`, or a filer's own ID column value at the start of an
-  asset name.
+  2029-04-29 in `20035776`.
 - The 45-day disclosure deadline plus the index lag means trades are usually 2
   to 7 weeks old when first seen; some are months old.
 
@@ -346,7 +364,8 @@ click-through, and the electronic PDFs parse cleanly. This is implemented as
   many PDFs it fetched. It never raises for source problems.
 - `limit` keeps only the newest `limit` filings of the window, stored or not, so
   it caps the PDFs fetched and a repeat run with the same limit fetches nothing
-  new.
+  new. A limited run never reaches older filings; run without `--limit` for
+  the whole window.
 
 Run one live import (writes only to the given file, never trades):
 
@@ -385,8 +404,10 @@ Statuses:
 - `parsed`: the PDF text read cleanly; its rows are stored.
 - `paper`: the PDF has no text (a scanned paper filing); no rows.
 - `parse_error`: a row had an unknown transaction type, a date that is not a
-  real M/D/YYYY date, an amount that is not `$X - $Y` or `Over $X`, or no asset
-  code, or the text has no transaction table. Nothing from that filing is
+  real M/D/YYYY date, an amount that is not `$X - $Y` or `Over $X` (an exact
+  amount such as `$344.99`, `Spouse/DC Over $1,000,000`, or more than 15
+  digits), no asset code or no `Filing Status` line, a row inside a label's
+  block, or the text has no transaction table. Nothing from that filing is
   stored but the status.
 
 ## What S15 can rely on
