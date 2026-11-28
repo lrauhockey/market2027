@@ -627,3 +627,53 @@ def test_other_asset_classes_are_ignored(tmp_path):
     assert s.account()[1][0]["asset_class"] == "crypto"
     assert s.check_at(5).orders == () and s.data.quote_calls == []
     assert s.state("ladders") == {}
+
+
+# ---- checks report ----
+
+def stored_reports(s):
+    conn = sqlite3.connect(s.db)
+    try:
+        return conn.execute("SELECT run_id FROM run_reports ORDER BY run_id").fetchall()
+    finally:
+        conn.close()
+
+
+def test_checks_report_gives_each_order_its_rule_reason(tmp_path):
+    s = Setup(tmp_path, prices={"AAPL": "100.00", "MSFT": "100.00"})
+    for symbol in ("AAPL", "MSFT"):
+        s.seed(symbol, 10, "100.00")
+    result = s.check_at(5, AAPL="80.00", MSFT="89.00")
+    assert orders(result) == [("MSFT", "sell", 10, None, "filled"), ("AAPL", "buy", None, 800000, "filled")]
+    assert result.report == {"kind": "checks", "orders": [
+        {"seq": 0, "symbol": "MSFT", "reason": "stop_loss"}, {"seq": 1, "symbol": "AAPL", "reason": "add_20"}]}
+    assert s.runner.run_report(result.run_id) == result.report
+
+
+def test_checks_report_names_hard_exit_and_trailing_stop(tmp_path):
+    s = Setup(tmp_path, prices={"AAPL": "100.00", "MSFT": "100.00"})
+    for symbol in ("AAPL", "MSFT"):
+        s.seed(symbol, 10, "100.00")
+    s.check_at(5, AAPL="110.00")
+    result = s.check_at(10, AAPL="104.00", MSFT="75.00")
+    assert [(o["seq"], o["symbol"], o["reason"]) for o in result.report["orders"]] == [
+        (0, "AAPL", "trailing_stop"), (1, "MSFT", "hard_exit")]
+
+
+def test_checks_with_no_order_store_no_report(tmp_path):
+    s = held_aapl(tmp_path)
+    before = stored_reports(s)
+    result = s.check_at(5, AAPL="101.00")
+    assert (result.status, result.orders, result.report) == ("ok", (), None)
+    assert stored_reports(s) == before
+
+
+def test_dry_checks_store_the_report(tmp_path):
+    s = Setup(tmp_path, prices={"AAPL": "100.00"})
+    s.seed("AAPL", 10, "100.00")
+    s.data.prices["AAPL"] = "89.00"
+    s.clock.now = PICK + timedelta(minutes=6)
+    result = s.runner.run_now(T, "checks")
+    assert [o["status"] for o in result.orders] == ["dry_run"]
+    assert s.runner.run_report(result.run_id) == {"kind": "checks", "orders": [
+        {"seq": 0, "symbol": "AAPL", "reason": "stop_loss"}]}
