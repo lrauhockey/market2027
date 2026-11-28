@@ -13,7 +13,7 @@ with its job id. The plan is in `docs/PLAN.md`.
 - [x] S17 Test run before the season (story: factory/stories/S17-test-run.md; after: S04) → 007-test-run
 
 ## Strategies first (so they trade in the test run)
-- [ ] S11 AI stock portfolios (story: factory/stories/S11-ai-stocks.md; after: S04, S07)
+- [x] S11 AI stock portfolios (story: factory/stories/S11-ai-stocks.md; after: S04, S07) → 009-ai-stock-portfolios
 - [ ] S10 Trailing stop strategy (story: factory/stories/S10-trailing-stop.md; after: S04, S07)
 - [ ] S08 Oversold strategy (story: factory/stories/S08-oversold.md; after: S04)
 - [ ] S09 Buffett quality filter (story: factory/stories/S09-quality-filter.md; after: S08)
