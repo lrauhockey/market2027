@@ -51,6 +51,13 @@ never appear in the ledger.
   str. Rejections are saved with the run's orders, in dry and real runs, and
   only when `run` returns a valid result. AI strategies get their rejections
   from `engine/decisions.py` (see `docs/AI-DECISIONS.md`).
+- `report(value)`: sets this run's report, one value per run (a later call
+  replaces an earlier one). It takes the state store's values (`None`, bool,
+  int, str, `Decimal`, and lists or str-keyed dicts of these), encoded the same
+  way, so `Decimal` round-trips exactly; anything else, a float included,
+  raises `TypeError` at the call. The report is saved with the run's orders, in
+  dry and real runs, and only when `run` returns a valid result. The oversold
+  strategy reports each scan and exits run this way (see `docs/OVERSOLD.md`).
 
 Register a strategy in `strategies/__init__.py`: `IMPLEMENTATIONS` maps the
 competitor id to a class or zero-argument factory. Each strategy lives in
@@ -139,13 +146,24 @@ Created in the season database with `CREATE TABLE IF NOT EXISTS`; the ledger's
   JSON text, `Decimal` written as its exact string), `reason`. Written in the
   same transaction as the run's `run_orders`, in dry and real runs alike; a run
   that raises or returns an invalid result writes none.
+- `run_reports`: `run_id` (primary key, references `runs`), `report` (the
+  value given to `RunContext.report`, as the state store's tagged JSON). Written
+  in the same transaction as the run's `run_orders` and `run_rejections`, in dry
+  and real runs alike; a run that raises or returns an invalid result writes
+  none.
 - `strategy_state`: `competitor_id`, `key`, `value` (JSON), `updated_at`.
 
 `Runner.runs(competitor_id=None, limit=None)` (newest first),
 `Runner.run_orders(run_id)` and `Runner.run_rejections(run_id)` (by `seq`) read
-them. `run_slot` and `run_now` return a `RunResult(run_id, status, orders,
-error, rejections)`: `orders` and `rejections` are that run's rows as dicts, by
-`seq` (both empty for `missed`, `already_done` and `busy`).
+them. `Runner.run_report(run_id)` returns a run's decoded report, or `None`.
+`Runner.latest_report(competitor_id, schedule)` returns `(run row as a dict,
+decoded report)` for the newest run (highest id) of that competitor and
+schedule that is not a dry run and has a report, or `None`: a newer dry run
+never hides the last real one. `run_slot` and `run_now` return a
+`RunResult(run_id, status, orders, error, rejections, report)`: `orders` and
+`rejections` are that run's rows as dicts, by `seq` (both empty for `missed`,
+`already_done` and `busy`), and `report` is its decoded report (`None` when it
+has none, and for `missed`, `already_done` and `busy`).
 
 ## Worker
 ```bash
