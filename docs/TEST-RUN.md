@@ -30,7 +30,7 @@ cd ~/market2027-test
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
 cp <dev checkout>/.env .env
-echo "SEASON=test" >> .env      # or edit the SEASON line
+# edit .env so it has exactly one SEASON line: SEASON=test
 venv/bin/python scripts/season.py init
 venv/bin/python scripts/ops.py start
 venv/bin/python scripts/ops.py status
@@ -94,11 +94,14 @@ The real season database is never reset.
 ## The 2027-01-01 switch to the real season
 
 ```bash
-venv/bin/python scripts/ops.py stop
-# keep data/test.db where it is (SEASON=real never uses it), or archive it:
-#   mkdir -p data/archive && mv data/test.db data/archive/test-final.db
-#   mv data/season-test.toml data/archive/test-final.toml
-# set SEASON=real in .env
+venv/bin/python scripts/ops.py stop   # go on only once it prints "stopped" or "is not running"
+# keep data/test.db where it is (SEASON=real never uses it), or archive it with
+# its -wal and -shm files when present (after a crash they hold the latest rows):
+mkdir -p data/archive
+mv data/test.db data/archive/test-final.db
+for s in -wal -shm; do [ -e "data/test.db$s" ] && mv "data/test.db$s" "data/archive/test-final.db$s"; done
+mv data/season-test.toml data/archive/test-final.toml
+# edit .env so its one SEASON line is SEASON=real
 venv/bin/python scripts/season.py init
 venv/bin/python scripts/ops.py start
 venv/bin/python scripts/ops.py status

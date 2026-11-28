@@ -93,7 +93,6 @@ def init_season(db_path, season):
         conn.close()
 
 
-
 def season_paths(name):
     """(season file, database) of the season named by SEASON, as absolute paths."""
     if name not in SEASON_PATHS:
