@@ -12,18 +12,20 @@ with its job id. The plan is in `docs/PLAN.md`.
 - [x] S12 AI crypto portfolios (story: factory/stories/S12-ai-crypto.md; after: S04, S07) → 006-ai-crypto-portfolios
 - [x] S17 Test run before the season (story: factory/stories/S17-test-run.md; after: S04) → 007-test-run
 
+## Strategies first (so they trade in the test run)
+- [ ] S11 AI stock portfolios (story: factory/stories/S11-ai-stocks.md; after: S04, S07)
+- [ ] S10 Trailing stop strategy (story: factory/stories/S10-trailing-stop.md; after: S04, S07)
+- [ ] S08 Oversold strategy (story: factory/stories/S08-oversold.md; after: S04)
+- [ ] S09 Buffett quality filter (story: factory/stories/S09-quality-filter.md; after: S08)
+
 ## M1: engine and leaderboard (by 2026-12-06)
-- [ ] S05 Valuation, benchmark and metrics (story: factory/stories/S05-metrics.md; after: S02, S03)
+- [x] S05 Valuation, benchmark and metrics (story: factory/stories/S05-metrics.md; after: S02, S03) → 008-valuation-benchmark-metrics
 - [ ] S06 Leaderboard pages (story: factory/stories/S06-leaderboard.md; after: S05)
 
 ## M2: competitors (by 2026-12-20)
-- [ ] S08 Oversold strategy (story: factory/stories/S08-oversold.md; after: S04)
-- [ ] S09 Buffett quality filter (story: factory/stories/S09-quality-filter.md; after: S08)
-- [ ] S10 Trailing stop strategy (story: factory/stories/S10-trailing-stop.md; after: S04, S07)
-- [ ] S11 AI stock portfolios (story: factory/stories/S11-ai-stocks.md; after: S04, S07)
-- [ ] S13 Wheel strategy and options (story: factory/stories/S13-wheel.md; after: S04, S07)
 - [ ] S14 Congress data source (story: factory/stories/S14-congress-data.md; after: S01)
 - [ ] S15 Congress mirror strategy (story: factory/stories/S15-congress-strategy.md; after: S10, S14)
+- [ ] S13 Wheel strategy and options (story: factory/stories/S13-wheel.md; after: S04, S07)
 
 ## M3: dry run and season (2026-12-21 to 12-31)
 - [ ] S16 Operations and season launch (story: factory/stories/S16-operations.md; after: S06, S09, S10, S11, S12, S13, S15)
