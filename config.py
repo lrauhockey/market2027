@@ -19,6 +19,10 @@ ALPACA_FEED = os.environ.get("ALPACA_FEED", "iex")
 CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+# SEC EDGAR User-Agent: the contact the SEC asks for, a name and an email, for example
+# "Market2027 admin@example.com" (optional: without it the oversold quality filter makes no
+# SEC request and every candidate is no_user_agent, so oversold buys nothing).
+SEC_USER_AGENT = os.environ.get("SEC_USER_AGENT", "")
 # Which season the app, worker and scripts use: real (config/season.toml, data/season.db, the
 # default) or test (data/season-test.toml, data/test.db). Any other value fails at startup.
 SEASON = os.environ.get("SEASON", "real")

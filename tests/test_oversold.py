@@ -1,5 +1,6 @@
 import dataclasses
 import importlib.metadata
+import json
 import math
 import subprocess
 from datetime import date, datetime, time, timedelta
@@ -7,16 +8,20 @@ from decimal import Decimal
 
 import pytest
 
+import config
 from engine.ledger import Ledger, OrderRequest
+from engine.registry import build_registry
 from engine.schedule import slots
+from marketdata import sec
 from marketdata.base import Bar, MarketDataError, Quote
 from marketdata.calendar import NEW_YORK, MarketCalendar
 from marketdata.universe import load_universe
 from strategies import oversold
 from strategies.oversold import Oversold, indicators
 from strategies.oversold.indicators import Analysis, analyze, ema, williams_r
-from strategies.oversold.quality import QualityResult, pass_all
+from strategies.oversold.quality import BuffettFilter, QualityResult, pass_all
 from tests.runner_fakes import ROOT, SEASON, FakeClock, dump, make_db, make_runner
+from tests.sec_fakes import FakeSession, fixture
 
 O = "oversold"
 D = Decimal
@@ -84,7 +89,7 @@ class Data:
 
 
 class Setup:
-    def __init__(self, tmp_path, season=FLAT, quality=None, now=SCAN + ONE_MINUTE):
+    def __init__(self, tmp_path, season=FLAT, quality=pass_all, now=SCAN + ONE_MINUTE):
         self.db = make_db(tmp_path, season)
         self.season = season
         self.clock = FakeClock(now)
@@ -271,7 +276,7 @@ def test_schedules():
 
 def test_identity_and_constants():
     s = Oversold()
-    assert s.id == O and s.quality is pass_all and len(s.symbols) == UNIVERSE == 503
+    assert s.id == O and isinstance(s.quality, BuffettFilter) and len(s.symbols) == UNIVERSE == 503
     assert (oversold.UNIVERSE, oversold.PERIOD, oversold.ENTRY_BELOW, oversold.EXIT_ABOVE, oversold.STOP,
             oversold.MAX_HOLD_DAYS, oversold.MAX_POSITIONS, oversold.POSITION, oversold.SCAN_AT, oversold.EXIT_AT,
             oversold.STOP_MINUTES, oversold.BAR_DAYS) == (
@@ -456,6 +461,108 @@ def test_quality_filter_is_not_called_without_non_held_candidates(tmp_path):
     result = s.run("scan", SCAN)
     assert result.status == "ok" and calls == []
     assert outcomes(result) == [(1, "AAPL", D("-99.0000"), "already_held")]
+
+
+# ---- the Buffett filter in the scan (S09) ----
+
+def facts(name, cik):
+    """CompanyFacts of a fixture reply, as the SEC client extracts it."""
+    return sec.extract(cik, sec.reduce(json.loads(fixture(name), parse_float=D)))
+
+
+NINE = sec.CompanyFacts("0000000009", date(2024, 12, 31), {
+    "Cash": D(150), "ShortTermInvestments": D(50), "Liabilities": D(100), "Equity": D(400), "NetIncome": D(100),
+    "OperatingCashFlow": D(100), "CapEx": D(10), "CurrentAssets": D(300), "CurrentLiabilities": D(100),
+    "OperatingIncome": D(100), "Revenue": D(400), "Assets": D(500), "InterestExpense": D(10)},
+    (D(1),) * 7 + (D(-1),) * 3)  # every formula passes but earnings stability (7 of 10)
+
+
+class FakeClient:
+    def __init__(self, found):
+        self.found = found
+        self.calls = []
+
+    def lookup(self, symbols, now):
+        self.calls.append((list(symbols), now))
+        return {symbol: self.found[symbol] for symbol in symbols}
+
+
+class RefusingClient:
+    def lookup(self, symbols, now):
+        raise AssertionError("exits and stops never look up SEC data")
+
+
+def test_buffett_filter_skips_low_and_unknown_scores_and_keeps_the_r_order(tmp_path):
+    client = FakeClient({"AAPL": facts("four.json", "0002222222"), "MSFT": sec.Unavailable("no_cik"),
+                         "NVDA": sec.Unavailable("sec_error", "0000000003"),
+                         "META": facts("five.json", "0001111111"), "AMZN": NINE})
+    s = Setup(tmp_path, quality=BuffettFilter(client))
+    s.candidates(AAPL="101", MSFT="103", NVDA="105", META="110", AMZN="115")  # %R -99, -97, -95, -90, -85
+    result = s.run("scan", SCAN)
+    assert client.calls == [(["AAPL", "MSFT", "NVDA", "META", "AMZN"], s.clock())]
+    assert outcomes(result) == [(1, "AAPL", D("-99.0000"), "quality_failed"),
+                                (2, "MSFT", D("-97.0000"), "quality_failed"),
+                                (3, "NVDA", D("-95.0000"), "quality_failed"),
+                                (4, "META", D("-90.0000"), "buy"), (5, "AMZN", D("-85.0000"), "buy")]
+    assert orders(result) == [("META", "buy", None, 2000000, "filled"), ("AMZN", "buy", None, 2000000, "filled")]
+    rows = {c["symbol"]: c["quality"] for c in result.report["candidates"]}
+    assert [(rows[sym]["passed"], rows[sym]["detail"]["score"], rows[sym]["detail"]["reason"])
+            for sym in ("AAPL", "MSFT", "NVDA", "META", "AMZN")] == [
+        (False, 4, None), (False, 0, "no_cik"), (False, 0, "sec_error"), (True, 5, None), (True, 9, None)]
+    assert rows["NVDA"]["detail"]["cik"] == "0000000003" and rows["META"]["detail"]["cik"] == "0001111111"
+    for quality in rows.values():
+        assert [f["key"] for f in quality["detail"]["formulas"]] == list(oversold.buffett.KEYS)
+    assert rows["META"]["detail"]["formulas"][1] == {"key": "debt_to_equity", "status": "pass",
+                                                     "value": D("0.2500")}
+    assert result.report == s.runner.run_report(result.run_id)
+
+
+@pytest.mark.parametrize("user_agent", ["", " \t "])
+def test_without_a_user_agent_nothing_is_requested_or_bought(tmp_path, user_agent):
+    session = FakeSession()
+    client = sec.SecClient(user_agent, tmp_path / "sec" / "cache.db", session=session)
+    s = Setup(tmp_path, quality=BuffettFilter(client))
+    s.candidates(AAPL="101", MSFT="103")
+    result = s.run("scan", SCAN)
+    assert session.calls == [] and result.orders == ()
+    assert [(c["outcome"], c["quality"]["detail"]["reason"]) for c in result.report["candidates"]] == [
+        ("quality_failed", "no_user_agent")] * 2
+    assert not (tmp_path / "sec").exists()
+
+
+def test_exits_and_stops_never_call_the_filter_or_the_sec(tmp_path):
+    calls = []
+    s = Setup(tmp_path, quality=lambda symbols, context: calls.append(symbols) or {})
+    s.seed("AAPL", 10)
+    s.data.bars["AAPL"] = bars("190", last=date(2027, 1, 4))
+    assert s.run("exits", EXITS + timedelta(days=1)).status == "ok"
+    assert s.run("stops", datetime(2027, 1, 5, 10, 0, tzinfo=NEW_YORK)).status == "ok"
+    assert calls == []
+    s2 = Setup(tmp_path / "b", quality=BuffettFilter(RefusingClient()))
+    s2.seed("AAPL", 10)
+    s2.data.prices["AAPL"] = "80.00"
+    assert s2.run("stops", datetime(2027, 1, 4, 10, 0, tzinfo=NEW_YORK)).status == "ok"
+    assert s2.run("exits", EXITS).status == "ok"
+
+
+class NoRequests:
+    def get(self, *args, **kwargs):
+        raise AssertionError("constructing the strategy makes no request")
+
+
+def test_default_filter_reads_the_user_agent_from_config_and_uses_the_repo_cache(monkeypatch):
+    monkeypatch.setattr(config, "SEC_USER_AGENT", "Market2027 test@example.com")
+    monkeypatch.setattr(sec.requests, "Session", NoRequests)
+    cache = ROOT / "data" / "sec_cache.db"
+    existed = cache.exists()
+    s = Oversold()
+    assert isinstance(s.quality, BuffettFilter) and isinstance(s.quality.client, sec.SecClient)
+    assert s.quality.client.user_agent == "Market2027 test@example.com"
+    assert s.quality.client.cache_path == cache == sec.DEFAULT_CACHE
+    assert isinstance(s.quality.client._session, NoRequests)
+    build_registry(SEASON)
+    assert cache.exists() == existed
+    assert Oversold(quality=pass_all).quality is pass_all
 
 
 def test_scan_skip_reasons_are_counted(tmp_path):
