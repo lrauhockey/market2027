@@ -8,7 +8,7 @@ tables (a season database) is refused. See docs/CONGRESS-DATA.md "Store".
 """
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from marketdata.congress.base import CongressDataError, Filing
@@ -87,6 +87,40 @@ class CongressStore:
                 "SELECT f.first_name, f.last_name, f.suffix, f.state_district, f.filing_date, t.* FROM transactions t"
                 " JOIN filings f ON f.source = t.source AND f.doc_id = t.doc_id"
                 " ORDER BY f.filing_date DESC, t.transaction_date DESC, t.doc_id, t.row_number LIMIT ?", (limit,))]
+
+    def filing_rows(self):
+        """Every stored filing as a dict: the Filing fields (`filing_date` a date), `status` and
+        `first_seen_at` (an aware datetime), by (source, doc_id)."""
+        if not self.path.exists():
+            return []
+        with closing(self._connect()) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = [dict(row) for row in conn.execute(
+                f"SELECT {', '.join(FILING_FIELDS)}, status, first_seen_at FROM filings ORDER BY source, doc_id")]
+        for row in rows:
+            row["filing_date"] = date.fromisoformat(row["filing_date"])
+            row["first_seen_at"] = datetime.fromisoformat(row["first_seen_at"])
+        return rows
+
+    def transaction_rows(self, keys):
+        """{(source, doc_id): [transaction row dicts by row_number]} for the given filing keys.
+
+        Dates are `date`s; a filing with no stored rows is left out.
+        """
+        keys = set(keys)
+        if not keys or not self.path.exists():
+            return {}
+        result = {}
+        with closing(self._connect()) as conn:
+            conn.row_factory = sqlite3.Row
+            for row in conn.execute("SELECT * FROM transactions ORDER BY source, doc_id, row_number"):
+                key = (row["source"], row["doc_id"])
+                if key in keys:
+                    row = dict(row)
+                    for name in ("transaction_date", "notification_date"):
+                        row[name] = date.fromisoformat(row[name])
+                    result.setdefault(key, []).append(row)
+        return result
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
