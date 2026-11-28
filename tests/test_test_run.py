@@ -465,7 +465,7 @@ def test_worker_keeps_awake_once_after_setup(paths, monkeypatch, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines.count("warning: caffeinate not found: the Mac may sleep while the worker runs") == 1
     assert lines.index("warning: caffeinate not found: the Mac may sleep while the worker runs") > lines.index(
-        "oversold not implemented")
+        "congress not implemented")
 
 
 def test_worker_setup_error_does_not_keep_awake(paths, monkeypatch, capsys):
@@ -674,7 +674,7 @@ def test_report_prints_each_competitor_and_changes_nothing(paths):
         f"  run {run_a['id']} d manual error 0 orders RuntimeError: bad reply",
         "ai-openai-stocks implemented cash $100000.00",
     ]
-    i = out.index(f"{B} not implemented cash ${b_cash}")
+    i = out.index(f"{B} implemented cash ${b_cash}")
     assert out[i + 1:i + 4] == [
         f"  position XYZ stock 10 cost ${pos['cost_basis']}",
         f"  fill {fill['filled_at']} buy XYZ 10 @ {fill['price']}",
@@ -682,6 +682,7 @@ def test_report_prints_each_competitor_and_changes_nothing(paths):
     ]
     assert out[i + 4:] == []  # oversold is the last competitor
     assert "ai-claude-crypto implemented cash $100000.00" in out
+    assert "congress not implemented cash $100000.00" in out
     ids = [line.split()[0] for line in out if not line.startswith("  ")]
     assert ids == [c.id for c in season.competitors]
     assert b_cash == Decimal("100000.00") - pos["cost_basis"]

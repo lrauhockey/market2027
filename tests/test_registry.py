@@ -9,6 +9,7 @@ from strategies import IMPLEMENTATIONS
 from strategies.ai_crypto import AICrypto
 from strategies.ai_stocks import AIStocks
 from strategies.example_spy import BuyHoldSpy
+from strategies.oversold import Oversold
 from strategies.trailing_stop import TrailingStop
 from tests.runner_fakes import DEV_SEASON, ROOT, SEASON, A, B, FakeStrategy
 
@@ -16,13 +17,14 @@ CRYPTO = {"ai-claude-crypto": "claude", "ai-openai-crypto": "openai", "ai-nemotr
 STOCKS = {"ai-claude-stocks": "claude", "ai-openai-stocks": "openai", "ai-nemotron-stocks": "nemotron"}
 
 
-def test_real_season_lists_stocks_crypto_and_trailing_stop_implemented_and_three_not():
+def test_real_season_lists_stocks_crypto_trailing_stop_and_oversold_implemented_and_two_not():
     registry = build_registry(SEASON)
     entries = registry.entries()
     assert [e.competitor_id for e in entries] == [c.id for c in SEASON.competitors]
     assert len(entries) == 10
-    assert registry.implemented() == (*STOCKS, *CRYPTO, "trailing-stop")
-    assert [e.competitor_id for e in entries if not e.implemented] == ["wheel", "congress", "oversold"]
+    assert registry.implemented() == (*STOCKS, *CRYPTO, "trailing-stop", "oversold")
+    assert [e.competitor_id for e in entries if not e.implemented] == ["wheel", "congress"]
+    assert type(registry.strategy("oversold")) is Oversold
     trailing = registry.strategy("trailing-stop")
     assert type(trailing) is TrailingStop
     assert (trailing.id, trailing.slot) == ("trailing-stop", "picker")
@@ -58,10 +60,11 @@ def test_dev_season_matches_real_season_settings():
     assert [(c.id, c.market) for c in DEV_SEASON.competitors] == [("example-spy", "stocks")]
 
 
-def test_implementations_hold_the_example_three_crypto_three_stocks_and_trailing_stop():
-    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO, *STOCKS, "trailing-stop"]
+def test_implementations_hold_the_example_three_crypto_three_stocks_trailing_stop_and_oversold():
+    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO, *STOCKS, "trailing-stop", "oversold"]
     assert IMPLEMENTATIONS["example-spy"] is BuyHoldSpy
     assert IMPLEMENTATIONS["trailing-stop"] is TrailingStop
+    assert IMPLEMENTATIONS["oversold"] is Oversold
 
 
 def test_every_implementation_is_a_real_competitor_or_an_example():
