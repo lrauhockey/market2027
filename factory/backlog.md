@@ -16,7 +16,7 @@ with its job id. The plan is in `docs/PLAN.md`.
 - [x] S11 AI stock portfolios (story: factory/stories/S11-ai-stocks.md; after: S04, S07) → 009-ai-stock-portfolios
 - [x] S10 Trailing stop strategy (story: factory/stories/S10-trailing-stop.md; after: S04, S07) → 010-trailing-stop-strategy
 - [x] S08 Oversold strategy (story: factory/stories/S08-oversold.md; after: S04) → 011-oversold-strategy
-- [ ] S09 Buffett quality filter (story: factory/stories/S09-quality-filter.md; after: S08)
+- [x] S09 Buffett quality filter (story: factory/stories/S09-quality-filter.md; after: S08) → 012-buffett-quality-filter
 
 ## M1: engine and leaderboard (by 2026-12-06)
 - [x] S05 Valuation, benchmark and metrics (story: factory/stories/S05-metrics.md; after: S02, S03) → 008-valuation-benchmark-metrics
