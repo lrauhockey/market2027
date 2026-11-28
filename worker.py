@@ -1,4 +1,4 @@
-"""The scheduler process: runs every implemented strategy on its schedules.
+"""The scheduler process: runs every implemented strategy on its schedules and takes the snapshots.
 
 Run from the repo root: venv/bin/python worker.py [--db PATH [--season config/season.toml]]
 Without --db it runs the active season (SEASON in .env). One worker per database:
@@ -25,6 +25,7 @@ from engine.registry import build_registry
 from engine.runner import Runner
 from engine.schedule import slots
 from engine.season import load_season, season_paths, worker_lock, worker_lock_holder
+from engine.valuation import Valuer, valuation_slots
 from llm.client import LLMClient
 from llm.models import load_models
 from llm.usage import UsageStore
@@ -149,14 +150,18 @@ def keep_awake(out=print):
 
 
 class Worker:
-    def __init__(self, runner, registry, season, clock, executor=None):
+    def __init__(self, runner, registry, season, clock, executor=None, valuer=None):
+        """`valuer`: the Valuer taking the scheduled snapshots, or None for none."""
         self.runner = runner
         self.registry = registry
         self.season = season
         self.clock = clock
+        self.valuer = valuer
         self._ids = registry.implemented()
-        self.executor = executor or ThreadPoolExecutor(max_workers=max(1, len(self._ids)))
+        workers = len(self._ids) + (valuer is not None)
+        self.executor = executor or ThreadPoolExecutor(max_workers=max(1, workers))
         self._jobs = {}  # competitor id -> Future of its job in flight
+        self._valuation_job = None  # Future of the valuation job in flight
 
     def _now(self):
         now = self.clock()
@@ -195,6 +200,44 @@ class Worker:
                 continue
             if due:
                 self._jobs[competitor_id] = self.executor.submit(self._run_due, competitor_id, due)
+        self._tick_valuations(now)
+
+    def due_valuations(self, now):
+        """Every scheduled snapshot time after the newest scheduled one, up to min(now, season end),
+        that has no valuations row yet (a manual snapshot at that time counts), oldest first."""
+        # UTC: New York datetimes compare and add by wall time around the fall back.
+        now = now.astimezone(UTC)
+        start = self.season.start.astimezone(UTC)
+        last = self.valuer.last_scheduled_at()
+        if last is not None:
+            start = max(start, last + ONE_MICROSECOND)
+        end = min(self.season.end.astimezone(UTC), now) + ONE_MICROSECOND
+        if start >= end:
+            return []
+        recorded = self.valuer.recorded_times(start)
+        return [at for at in valuation_slots(self.season, start, end) if at not in recorded]
+
+    def _tick_valuations(self, now):
+        if self.valuer is None:
+            return
+        job = self._valuation_job
+        if job is not None and not job.done():
+            return
+        try:
+            due = self.due_valuations(now)
+        except Exception:
+            logger.exception("could not compute due valuations")
+            return
+        if due:
+            self._valuation_job = self.executor.submit(self._run_valuations, due)
+
+    def _run_valuations(self, due):
+        try:
+            for at in due:
+                result = self.valuer.snapshot_slot(at)
+                logger.info("%s", one_line(f"valuation {at.isoformat()} {result.status}"))
+        except Exception:
+            logger.exception("valuation job failed")
 
     def _run_due(self, competitor_id, due):
         try:
@@ -257,11 +300,13 @@ def _run(season_file, db_path):
         registry = build_registry(season)
         llm = build_llm(db_path, clock)
         print_registry(season, db_path, registry, out)
-        runner = Runner(db_path, season, registry, build_market_data(clock, out), clock, llm)
-    except SETUP_ERRORS as exc:
+        market_data = build_market_data(clock, out)
+        runner = Runner(db_path, season, registry, market_data, clock, llm)
+        valuer = Valuer(db_path, season, market_data, clock)
+    except (*SETUP_ERRORS, RuntimeError) as exc:  # RuntimeError: the database schema version
         print(one_line(f"error: {exc}"), file=sys.stderr)
         return 2
-    worker = Worker(runner, registry, season, clock)
+    worker = Worker(runner, registry, season, clock, valuer=valuer)
     stop = threading.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
