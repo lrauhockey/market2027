@@ -20,7 +20,7 @@ with its job id. The plan is in `docs/PLAN.md`.
 
 ## M1: engine and leaderboard (by 2026-12-06)
 - [x] S05 Valuation, benchmark and metrics (story: factory/stories/S05-metrics.md; after: S02, S03) → 008-valuation-benchmark-metrics
-- [ ] S06 Leaderboard pages (story: factory/stories/S06-leaderboard.md; after: S05)
+- [x] S06 Leaderboard pages (story: factory/stories/S06-leaderboard.md; after: S05) → 013-leaderboard-pages
 
 ## M2: competitors (by 2026-12-20)
 - [ ] S14 Congress data source (story: factory/stories/S14-congress-data.md; after: S01)
