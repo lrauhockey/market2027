@@ -58,9 +58,9 @@ class FakeSession:
         self.time = time
         self.calls = []
 
-    def get(self, url, headers=None, timeout=None, **kwargs):
+    def get(self, url, headers=None, timeout=None, allow_redirects=True, **kwargs):
         assert not kwargs, kwargs
-        self.calls.append({"url": url, "headers": headers, "timeout": timeout,
+        self.calls.append({"url": url, "headers": headers, "timeout": timeout, "allow_redirects": allow_redirects,
                            "at": None if self.time is None else self.time.now})
         reply = self.replies.get(url, FakeResponse(404, "Not Found"))
         if isinstance(reply, list):

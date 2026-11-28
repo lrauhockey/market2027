@@ -29,6 +29,7 @@ DEFAULT_CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_cache.db"
 TICKERS_KEY = "tickers"
 ANNUAL_FORMS = ("10-K", "10-K/A")
 ANNUAL_DAYS = (350, 380)  # a duration's end - start, inclusive
+MAX_EXPONENT = 30  # a val whose adjusted exponent is beyond +-30 is dropped as absurd
 
 NO_USER_AGENT = "no_user_agent"
 NO_CIK = "no_cik"
@@ -95,6 +96,7 @@ class SecClient:
         """{symbol: CompanyFacts or Unavailable} for every symbol, in one pass."""
         symbols = list(symbols)
         if not self.user_agent.strip():
+            log.warning("SEC_USER_AGENT is empty: no SEC request, every symbol is no_user_agent")
             return {symbol: Unavailable(NO_USER_AGENT) for symbol in symbols}
         now = now.astimezone(UTC)
         try:
@@ -119,8 +121,7 @@ class SecClient:
                         result[symbol] = Unavailable(SEC_ERROR, cik)
                         continue
                     except SecError:
-                        result[symbol] = Unavailable(SEC_ERROR, cik)
-                        continue
+                        by_cik[cik] = Unavailable(SEC_ERROR, cik)  # this lookup only: never cached
                 result[symbol] = by_cik[cik]
         return result
 
@@ -168,7 +169,8 @@ class SecClient:
         name = url.rsplit("/", 1)[-1]
         try:
             response = self._session.get(url, headers={"User-Agent": self.user_agent,
-                                                       "Accept-Encoding": "gzip, deflate"}, timeout=TIMEOUT)
+                                                       "Accept-Encoding": "gzip, deflate"},
+                                          timeout=TIMEOUT, allow_redirects=False)
         except (requests.RequestException, UnicodeError, ValueError) as exc:
             # UnicodeError/ValueError: a User-Agent the HTTP library cannot send as a header.
             log.warning("SEC request for %s failed: %s", name, type(exc).__name__)
@@ -193,6 +195,10 @@ class SecClient:
         if not self.cache_path.exists():
             return None
         with closing(sqlite3.connect(self.cache_path)) as conn:
+            # A file without the table (a first write cut short) is an empty cache.
+            table = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sec_cache'")
+            if table.fetchone() is None:
+                return None
             row = conn.execute("SELECT fetched_at, body FROM sec_cache WHERE key = ?", (key,)).fetchone()
         if row is None or now - datetime.fromisoformat(row[0]) >= TTL:
             return None
@@ -219,6 +225,8 @@ def ticker_map(data):
         if isinstance(cik, bool) or not isinstance(cik, int) or not 0 < cik < 10 ** 10:
             raise SecError("a row has no CIK")
         tickers.setdefault(row["ticker"].upper(), f"{cik:010d}")
+    if not tickers:
+        raise SecError("the map is empty")
     return tickers
 
 
@@ -227,13 +235,14 @@ def reduce(reply):
 
     An entry keeps form, val (as text), start, end and filed. Entries that could
     never be annual (val not an int or Decimal, a field not text) are dropped, so
-    the reduced value is plain JSON and a cached reply extracts the same way.
-    Raises SecError when the reply does not have the companyfacts shape.
+    the reduced value is plain JSON and a cached reply extracts the same way. So is
+    an absurd val (adjusted exponent beyond MAX_EXPONENT), so it never reaches the
+    formulas. Raises SecError when the reply does not have the companyfacts shape:
+    an object with a `facts` object (whose `us-gaap` may be absent).
     """
-    if not isinstance(reply, dict):
-        raise SecError("companyfacts is not an object")
-    facts = reply.get("facts", {})
-    gaap = facts.get("us-gaap", {}) if isinstance(facts, dict) else None
+    if not isinstance(reply, dict) or not isinstance(reply.get("facts"), dict):
+        raise SecError("companyfacts has no facts object")
+    gaap = reply["facts"].get("us-gaap", {})
     if not isinstance(gaap, dict):
         raise SecError("companyfacts has no us-gaap object")
     result = {}
@@ -250,6 +259,8 @@ def reduce(reply):
                 raise SecError(f"{concept} entry is not an object")
             val = entry.get("val")
             if isinstance(val, bool) or not isinstance(val, (int, Decimal)):
+                continue
+            if Decimal(val).is_finite() and abs(Decimal(val).adjusted()) > MAX_EXPONENT:
                 continue
             fields = {k: entry.get(k) for k in ("form", "start", "end", "filed")}
             if not all(isinstance(fields[k], str) for k in ("form", "end", "filed")):

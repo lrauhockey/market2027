@@ -8,7 +8,7 @@ from engine.strategy import _encode
 from marketdata.sec import CompanyFacts, Unavailable, extract, reduce
 from strategies.oversold import buffett
 from strategies.oversold.quality import BuffettFilter, result
-from tests.sec_fakes import NOW, fixture, make_client
+from tests.sec_fakes import NOW, FakeResponse, facts_url, fixture, make_client
 
 D = Decimal
 B = 10 ** 9
@@ -289,3 +289,23 @@ def test_every_value_is_a_decimal_or_an_int():
                                "CurrentAssets": D(8), "CurrentLiabilities": D(9), "OperatingIncome": D(10),
                                "Revenue": D(11), "Assets": D(12), "InterestExpense": D(13)}, (D(1),) * 10):
         assert type(f.value) in (Decimal, int), f
+
+
+@pytest.mark.parametrize("val", ["1e2000000000000000", "-1e2000000000000000", "1e999999999999999999",
+                                 "1e100000000", "1e31", "1e-31", "-1e-2000000000000000"])
+def test_an_absurd_value_never_reaches_the_formulas(tmp_path, val):
+    """Through the full path: the absurd Revenue is dropped, so revenue formulas are unknown."""
+    body = fixture("five.json").replace('"val": 500000000,', f'"val": {val},')
+    assert body != fixture("five.json")
+    client, _session, _time = make_client(tmp_path, {facts_url("FIVE"): FakeResponse(text=body)})
+    [check] = BuffettFilter(client)(["FIVE"], Ctx()).values()
+    rows = {f["key"]: (f["status"], f["value"]) for f in check.detail["formulas"]}
+    assert rows["operating_margin"] == ("unknown", None) and rows["asset_turnover"][0] != "pass"
+    assert_no_float(check.detail)
+    assert all(len(str(leaf)) < 40 for leaf in walk(check.detail))
+
+
+def test_values_up_to_the_exponent_limit_are_kept():
+    reduced = reduce({"facts": {"us-gaap": {"Assets": {"units": {"USD": [
+        {"form": "10-K", "val": D("9.9e30"), "end": "2024-12-31", "filed": "2025-01-01"}]}}}}})
+    assert extract("1", reduced).values == {"Assets": D("9.9e30")}

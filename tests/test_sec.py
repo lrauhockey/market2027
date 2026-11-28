@@ -49,9 +49,12 @@ def test_lookup_returns_facts_with_decimals_and_one_request_per_url(tmp_path):
 
 
 @pytest.mark.parametrize("user_agent", ["", "   "])
-def test_no_user_agent_makes_no_request(tmp_path, user_agent):
+def test_no_user_agent_makes_no_request(tmp_path, user_agent, caplog):
     client, session, _time = make_client(tmp_path, user_agent=user_agent)
-    assert client.lookup(["SAMP", "NOPE"], NOW) == {"SAMP": Unavailable("no_user_agent"),
+    with caplog.at_level(logging.WARNING, logger="marketdata.sec"):
+        found = client.lookup(["SAMP", "NOPE"], NOW)
+    assert "SEC_USER_AGENT is empty" in caplog.text
+    assert found == {"SAMP": Unavailable("no_user_agent"),
                                                     "NOPE": Unavailable("no_user_agent")}
     assert session.calls == [] and not (tmp_path / "cache").exists()
 
@@ -74,7 +77,7 @@ def test_requests_start_at_least_a_tenth_of_a_second_apart_with_the_headers(tmp_
     assert len(time.sleeps) == 3
     for call in session.calls:
         assert call["headers"] == {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"}
-        assert call["timeout"] == 30
+        assert call["timeout"] == 30 and call["allow_redirects"] is False
 
 
 def test_spacing_counts_time_already_passed_and_holds_across_lookups(tmp_path):
@@ -247,3 +250,50 @@ def test_a_cached_lookup_equals_the_network_lookup_for_every_fixture(tmp_path):
     for symbol in symbols:
         assert all(type(v) is Decimal for v in again[symbol].values.values())
         assert all(type(v) is Decimal for v in again[symbol].earnings)
+
+
+def test_a_failed_cik_is_requested_once_per_lookup_and_not_cached(tmp_path):
+    client, session, _time = make_client(tmp_path, {facts_url("GOOGL"): [FakeResponse(500),
+                                                                       FakeResponse(text=fixture("five.json"))]})
+    found = client.lookup(["GOOG", "GOOGL"], NOW)
+    assert found == {"GOOG": Unavailable("sec_error", CIKS["GOOGL"]), "GOOGL": Unavailable("sec_error", CIKS["GOOGL"])}
+    assert session.urls() == [TICKERS_URL, facts_url("GOOGL")]
+    assert isinstance(client.lookup(["GOOGL"], NOW)["GOOGL"], CompanyFacts)
+
+
+@pytest.mark.parametrize("body", ["{}", '{"message": "error"}', '{"facts": null}'])
+def test_a_companyfacts_reply_without_facts_is_sec_error_and_not_cached(tmp_path, body):
+    client, session, _time = make_client(tmp_path, {facts_url("FIVE"): [FakeResponse(text=body),
+                                                                      FakeResponse(text=fixture("five.json"))]})
+    assert client.lookup(["FIVE"], NOW)["FIVE"] == Unavailable("sec_error", CIKS["FIVE"])
+    assert isinstance(client.lookup(["FIVE"], NOW)["FIVE"], CompanyFacts)
+    assert session.urls().count(facts_url("FIVE")) == 2
+
+
+def test_facts_without_us_gaap_are_valid():
+    assert sec.reduce({"facts": {"dei": {}}}) == {}
+
+
+def test_an_empty_ticker_map_is_sec_error_and_not_cached(tmp_path):
+    client, session, _time = make_client(tmp_path)
+    session.replies[TICKERS_URL] = [FakeResponse(text="{}"), session.replies[TICKERS_URL]]
+    assert client.lookup(["SAMP"], NOW) == {"SAMP": Unavailable("sec_error")}
+    assert isinstance(client.lookup(["SAMP"], NOW)["SAMP"], CompanyFacts)
+    assert session.urls() == [TICKERS_URL, TICKERS_URL, facts_url("SAMP")]
+
+
+def test_a_cache_file_without_the_table_is_an_empty_cache(tmp_path):
+    client, session, _time = make_client(tmp_path)
+    client.cache_path.parent.mkdir()
+    client.cache_path.write_bytes(b"")
+    assert isinstance(client.lookup(["SAMP"], NOW)["SAMP"], CompanyFacts)
+    session.calls.clear()
+    assert isinstance(client.lookup(["SAMP"], NOW)["SAMP"], CompanyFacts) and session.calls == []
+
+
+def test_a_cache_file_that_is_not_sqlite_still_raises(tmp_path):
+    client, _session, _time = make_client(tmp_path)
+    client.cache_path.parent.mkdir()
+    client.cache_path.write_bytes(b"not a database, " * 100)
+    with pytest.raises(sqlite3.DatabaseError):
+        client.lookup(["SAMP"], NOW)
