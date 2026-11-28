@@ -17,6 +17,14 @@ competitor, order key or price: the runner sets the competitor and the key, and
 the ledger sets the price (fairness rule 1). Give exactly one of `quantity` and
 `notional` (dollars), as `Decimal` or `int`, never float.
 
+**Order keys** (a stable contract): the runner submits order number `seq` of
+the list `run` returned (its index, from 0) with the ledger order key
+`<competitor_id>:<run_id>:<seq>`, for example `trailing-stop:42:0`. A strategy
+learns whether its order filled only at a later run: it can save the key in its
+state and look it up then in `account.orders()` (`order_key`, `status`) and
+`account.fills()` (`order_id`, `price`). A dry run submits nothing, so its keys
+never appear in the ledger.
+
 `run` gets a `RunContext` with:
 
 - `competitor_id`, `run_id` (pass it to `complete_json(..., run_id=...)`),
