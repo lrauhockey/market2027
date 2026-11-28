@@ -75,6 +75,10 @@ class Account:
         """The slippage the ledger fills this asset class with, in basis points."""
         return self._ledger.season.slippage_bps[asset_class]
 
+    def stale_quote_seconds(self, asset_class):
+        """How old a quote may be when the ledger fills this asset class, in seconds."""
+        return self._ledger.season.stale_quote_seconds[asset_class]
+
 
 def _encode(value):
     if value is None or isinstance(value, (bool, int, str)):

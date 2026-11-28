@@ -668,11 +668,11 @@ def test_report_prints_each_competitor_and_changes_nothing(paths):
     b_cash = led.cash(B)
     led.close()
     assert out[:5] == [
-        f"{A} not implemented cash $100000.00",
+        f"{A} implemented cash $100000.00",
         "  no positions",
         "  no fills",
         f"  run {run_a['id']} d manual error 0 orders RuntimeError: bad reply",
-        "ai-openai-stocks not implemented cash $100000.00",
+        "ai-openai-stocks implemented cash $100000.00",
     ]
     i = out.index(f"{B} not implemented cash ${b_cash}")
     assert out[i + 1:i + 4] == [

@@ -25,9 +25,10 @@ the ledger sets the price (fairness rule 1). Give exactly one of `quantity` and
 - `clock`: returns the current aware datetime (the runner's injected clock);
 - `market_data`: the `MarketDataProvider` (quotes, bars, `calendar`);
 - `account`: read-only view of this competitor only: `cash()`,
-  `starting_cash()`, `positions()`, `orders()`, `fills()`, and
+  `starting_cash()`, `positions()`, `orders()`, `fills()`,
   `slippage_bps(asset_class)` (the slippage the ledger fills with, from the
-  runner's season);
+  runner's season), and `stale_quote_seconds(asset_class)` (how old a quote may
+  be when the ledger fills, in seconds, from the runner's season);
 - `state`: this competitor's state store: `get(key, default=None)`,
   `set(key, value)`, `delete(key)`. Keys are non-empty str. Values are `None`,
   bool, int, str, `Decimal` (round-trips exactly), and lists or str-keyed dicts

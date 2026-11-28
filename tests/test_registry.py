@@ -7,25 +7,27 @@ from engine.registry import build_registry
 from engine.schedule import market_days
 from strategies import IMPLEMENTATIONS
 from strategies.ai_crypto import AICrypto
+from strategies.ai_stocks import AIStocks
 from strategies.example_spy import BuyHoldSpy
 from tests.runner_fakes import DEV_SEASON, ROOT, SEASON, A, B, FakeStrategy
 
 CRYPTO = {"ai-claude-crypto": "claude", "ai-openai-crypto": "openai", "ai-nemotron-crypto": "nemotron"}
+STOCKS = {"ai-claude-stocks": "claude", "ai-openai-stocks": "openai", "ai-nemotron-stocks": "nemotron"}
 
 
-def test_real_season_lists_three_crypto_implemented_and_seven_not():
+def test_real_season_lists_three_stock_and_three_crypto_implemented_and_four_not():
     registry = build_registry(SEASON)
     entries = registry.entries()
     assert [e.competitor_id for e in entries] == [c.id for c in SEASON.competitors]
     assert len(entries) == 10
-    assert registry.implemented() == tuple(CRYPTO)
+    assert registry.implemented() == (*STOCKS, *CRYPTO)
     assert [e.competitor_id for e in entries if not e.implemented] == [
-        "ai-claude-stocks", "ai-openai-stocks", "ai-nemotron-stocks", "trailing-stop", "wheel",
-        "congress", "oversold"]
-    for competitor_id, slot in CRYPTO.items():
-        strategy = registry.strategy(competitor_id)
-        assert isinstance(strategy, AICrypto)
-        assert (strategy.id, strategy.slot) == (competitor_id, slot)
+        "trailing-stop", "wheel", "congress", "oversold"]
+    for kind, competitors in ((AIStocks, STOCKS), (AICrypto, CRYPTO)):
+        for competitor_id, slot in competitors.items():
+            strategy = registry.strategy(competitor_id)
+            assert type(strategy) is kind
+            assert (strategy.id, strategy.slot) == (competitor_id, slot)
     assert "example-spy" not in [e.competitor_id for e in entries]
     with pytest.raises(ValueError, match="unknown competitor"):
         registry.strategy("example-spy")
@@ -53,8 +55,8 @@ def test_dev_season_matches_real_season_settings():
     assert [(c.id, c.market) for c in DEV_SEASON.competitors] == [("example-spy", "stocks")]
 
 
-def test_implementations_hold_the_example_and_three_crypto():
-    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO]
+def test_implementations_hold_the_example_three_crypto_and_three_stocks():
+    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO, *STOCKS]
     assert IMPLEMENTATIONS["example-spy"] is BuyHoldSpy
 
 

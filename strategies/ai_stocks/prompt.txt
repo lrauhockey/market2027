@@ -1,0 +1,38 @@
+Decision time: {{decision_time}}
+
+## Account
+Starting cash: {{starting_cash}}
+Cash: {{cash}}
+Portfolio value: {{portfolio_value}} (cash plus holdings at current prices; a holding with no price counts at its cost)
+
+## Holdings
+{{holdings}}
+
+## Technical analysis of holdings
+For each holding, from its daily closes up to the last completed session: SMA20 and SMA50 are the averages of the last 20 and 50 closes, and the 21-day percentile rank places the last close among the last 21 closes (ties count at their average rank). The signal is SELL when the rank is above {{high_rank}}, otherwise SELL when SMA20 is below SMA50, otherwise HOLD when SMA20 is above SMA50 and the rank is below {{low_rank}}, otherwise NEUTRAL. It is information for your own judgement, not an instruction.
+
+## Current prices (USD, latest trade on the IEX exchange, at most {{stale_seconds}} seconds old)
+{{prices}}
+{{missing}}
+
+## Rules
+- Trade only symbols from the contest's list of US small and mid cap stocks, spelled exactly. Only the symbols listed with a price above can be bought this decision; you can sell any holding.
+- Long only: buy, and sell what you hold. No margin or short selling.
+- Whole shares only. A buy gives dollars: it buys as many whole shares as those dollars pay for at the fill price, rounded down, and the rest stays cash. A sell gives whole shares; a fraction is rounded down.
+- To trim, sell part of a holding.
+- After a buy, no single holding may be worth more than {{max_position}}% of portfolio value.
+- Keep at least {{min_cash}}% of portfolio value in cash.
+- Every trade fills at the engine's current price with {{slippage_bps}} bps ({{slippage_percent}}%) slippage against you. You do not set prices: any price, limit or stop you send is ignored.
+- A stop {{stop}}% below a holding's average cost is enforced automatically, checked every {{stop_minutes}} minutes in market hours: at or below it the whole holding is sold. You cannot change it.
+- Sells run before buys, and the cash check counts the estimated proceeds of your sells.
+- A trade that breaks a rule is rejected whole, never resized; your other trades still go ahead.
+- Holding cash is allowed. An empty "trades" list means hold and is a valid decision.
+- The next decision is the next market day at {{decide_time}} New York time.
+
+## Reply format
+Reply with one JSON object and nothing else:
+{"trades": [
+  {"symbol": "<ticker>", "action": "buy", "usd": "<dollars to spend>", "reason": "<why>"},
+  {"symbol": "<ticker>", "action": "sell", "quantity": "<whole shares to sell>", "reason": "<why>"}
+], "commentary": "<your view of the market>"}
+"symbol" is a stock ticker, spelled exactly. A buy gives "usd" (dollars, rounded down to cents); a sell gives "quantity" (whole shares). "commentary" is optional.
