@@ -14,7 +14,7 @@ with its job id. The plan is in `docs/PLAN.md`.
 
 ## Strategies first (so they trade in the test run)
 - [x] S11 AI stock portfolios (story: factory/stories/S11-ai-stocks.md; after: S04, S07) → 009-ai-stock-portfolios
-- [ ] S10 Trailing stop strategy (story: factory/stories/S10-trailing-stop.md; after: S04, S07)
+- [x] S10 Trailing stop strategy (story: factory/stories/S10-trailing-stop.md; after: S04, S07) → 010-trailing-stop-strategy
 - [ ] S08 Oversold strategy (story: factory/stories/S08-oversold.md; after: S04)
 - [ ] S09 Buffett quality filter (story: factory/stories/S09-quality-filter.md; after: S08)
 
