@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "leaderboard/_season.html" %}
+{% if page %}
+{% include "leaderboard/_status.html" %}
+{% set b = page.benchmark %}
+<div class="card">
+  <h2>Leaderboard</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Rank</th><th>Competitor</th><th class="num">Value</th><th class="num">Return</th>
+          <th class="num">vs S&amp;P 500</th><th class="num">Max drawdown</th><th class="num">Closed trades</th>
+          <th class="num">Win rate (wins)</th><th class="num">Days in market</th>
+          <th class="num">AI tokens in / out</th><th class="num">AI cost</th><th class="num">Missed runs</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="benchmark-row" data-row="benchmark">
+          <td class="mono">—</td>
+          <td>S&amp;P 500 (SPY) <span class="badge badge-info">benchmark</span></td>
+{% if b.value is none %}
+          <td class="mono num" data-col="value">not started</td><td class="mono num" data-col="return">—</td>
+          <td class="mono num">—</td><td class="mono num" data-col="drawdown">—</td>
+{% else %}
+          <td class="mono num" data-col="value">{{ b.value|money }}</td>
+          <td class="mono num" data-col="return">{{ b.return_pct|signed_pct }}</td>
+          <td class="mono num">—</td>
+          <td class="mono num" data-col="drawdown">{{ b.max_drawdown_pct|pct }}</td>
+{% endif %}
+          <td class="mono num">—</td><td class="mono num">—</td><td class="mono num">—</td>
+          <td class="mono num">—</td><td class="mono num">—</td><td class="mono num">—</td>
+        </tr>
+{% for r in page.rows %}
+        <tr data-competitor="{{ r.competitor_id }}">
+          <td class="mono" data-col="rank">{{ loop.index }}</td>
+          <td>
+            <a href="{{ url_for('leaderboard.competitor', competitor_id=r.competitor_id) }}">{{ r.name }}</a>
+            <span class="muted">{{ r.market }}</span>
+            {% if not r.implemented %}<span class="badge badge-muted">not implemented</span>{% endif %}
+            {% if r.stale %}<span class="badge badge-warning">stale</span>{% endif %}
+          </td>
+          <td class="mono num" data-col="value">{{ r.value|money }}</td>
+          <td class="mono num" data-col="return">{{ r.return_pct|signed_pct }}</td>
+          <td class="mono num" data-col="vs">{{ r.vs_benchmark_pct|signed_pct }}</td>
+          <td class="mono num" data-col="drawdown">{{ r.max_drawdown_pct|pct }}</td>
+          <td class="mono num" data-col="closed">{{ r.closed_trades|int }}</td>
+          <td class="mono num"><span data-col="win_rate">{{ r.win_rate_pct|pct }}</span> (<span data-col="wins">{{ r.wins|int }} / {{ r.closed_trades|int }}</span>)</td>
+          <td class="mono num" data-col="days">{{ r.days_in_market|int }}</td>
+          <td class="mono num"><span data-col="input_tokens">{{ r.input_tokens|int }}</span> / <span data-col="output_tokens">{{ r.output_tokens|int }}</span></td>
+          <td class="mono num"><span data-col="cost">{{ r.ai_cost_usd|cost }}</span>{% if r.unpriced_calls > 0 %} <span data-col="unpriced">({{ r.unpriced_calls|int }} unpriced)</span>{% endif %}</td>
+          <td class="mono num" data-col="missed">{{ r.missed_runs|int }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% set chart = page.chart %}
+{% include "leaderboard/_chart.html" %}
+{% endif %}
+{% endblock %}

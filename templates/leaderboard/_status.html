@@ -1,0 +1,13 @@
+{% set s = page.status %}
+<div class="card status">
+  <p>{% if s.as_of %}Last snapshot: <span class="mono">{{ s.as_of|et }}</span>{% else %}No snapshot yet{% endif %}</p>
+  <p>{% if s.last_run %}Last run: <span class="mono">{{ s.last_run|et }}</span>{% else %}No run yet{% endif %}</p>
+{% if s.stale %}
+  <p><span class="badge badge-warning">Stale</span> The latest snapshot used carried-over prices</p>
+{% endif %}
+{% if s.overdue %}
+  <p><span class="badge badge-danger">Overdue</span> No snapshot recorded for <span class="mono">{{ s.overdue|et }}</span>: the worker may be stopped</p>
+{% endif %}
+  <p>Missed snapshots: {% if s.missed_snapshots %}<span class="badge badge-warning mono">{{ s.missed_snapshots|int }}</span> newest <span class="mono">{{ s.last_missed|et }}</span>{% else %}<span class="mono">0</span>{% endif %}
+    · Missed runs: {% if s.missed_runs %}<span class="badge badge-warning mono">{{ s.missed_runs|int }}</span>{% else %}<span class="mono">0</span>{% endif %}</p>
+</div>

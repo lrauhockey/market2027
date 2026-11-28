@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
+{% include "leaderboard/_season.html" %}
+{% if page %}
+{% include "leaderboard/_status.html" %}
+{% set r = page.row %}
+<div class="card competitor">
+  <h1>{{ r.name }}</h1>
+  <p>
+    <span class="muted">{{ r.market }} · {{ r.source }}</span>
+    {% if r.implemented %}<span class="badge badge-success">implemented</span>{% else %}<span class="badge badge-muted">not implemented</span>{% endif %}
+    {% if r.stale %}<span class="badge badge-warning">stale</span>{% endif %}
+  </p>
+  <dl class="measures">
+    <div><dt>Value</dt><dd class="mono" data-col="value">{{ r.value|money }}</dd></div>
+    <div><dt>Cash</dt><dd class="mono" data-col="cash">{{ page.cash|money }}</dd></div>
+    <div><dt>Return</dt><dd class="mono" data-col="return">{{ r.return_pct|signed_pct }}</dd></div>
+    <div><dt>vs S&amp;P 500</dt><dd class="mono" data-col="vs">{{ r.vs_benchmark_pct|signed_pct }}</dd></div>
+    <div><dt>Max drawdown</dt><dd class="mono" data-col="drawdown">{{ r.max_drawdown_pct|pct }}</dd></div>
+    <div><dt>Closed trades</dt><dd class="mono" data-col="closed">{{ r.closed_trades|int }}</dd></div>
+    <div><dt>Win rate (wins)</dt><dd class="mono"><span data-col="win_rate">{{ r.win_rate_pct|pct }}</span> (<span data-col="wins">{{ r.wins|int }} / {{ r.closed_trades|int }}</span>)</dd></div>
+    <div><dt>Days in market</dt><dd class="mono" data-col="days">{{ r.days_in_market|int }}</dd></div>
+    <div><dt>AI tokens in / out</dt><dd class="mono"><span data-col="input_tokens">{{ r.input_tokens|int }}</span> / <span data-col="output_tokens">{{ r.output_tokens|int }}</span></dd></div>
+    <div><dt>AI cost</dt><dd class="mono"><span data-col="cost">{{ r.ai_cost_usd|cost }}</span>{% if r.unpriced_calls > 0 %} <span data-col="unpriced">({{ r.unpriced_calls|int }} unpriced)</span>{% endif %}</dd></div>
+    <div><dt>Missed runs</dt><dd class="mono" data-col="missed">{% if r.missed_runs %}<span class="badge badge-warning">{{ r.missed_runs|int }}</span>{% else %}0{% endif %}</dd></div>
+  </dl>
+</div>
+
+{% set chart = page.chart %}
+{% include "leaderboard/_chart.html" %}
+
+<div class="card">
+  <h2>Positions</h2>
+{% if page.positions %}
+  <div class="table-wrap">
+    <table class="data positions">
+      <thead><tr><th>Symbol</th><th>Asset class</th><th class="num">Quantity</th><th class="num">Average cost</th><th class="num">Cost basis</th></tr></thead>
+      <tbody>
+{% for p in page.positions %}
+        <tr data-position="{{ p.symbol }}">
+          <td class="mono">{{ p.symbol }}</td><td>{{ p.asset_class }}</td>
+          <td class="mono num" data-col="quantity">{{ p.quantity|decimal }}</td>
+          <td class="mono num" data-col="average_cost">{{ p.average_cost|money }}</td>
+          <td class="mono num" data-col="cost_basis">{{ p.cost_basis|money }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No positions</p>
+{% endif %}
+</div>
+
+<div class="card">
+  <h2>Trades</h2>
+{% if page.trades %}
+  <div class="table-wrap">
+    <table class="data trades">
+      <thead><tr><th>Time</th><th>Side</th><th>Symbol</th><th>Asset class</th><th class="num">Quantity</th><th class="num">Price</th><th class="num">Gross</th><th class="num">Realized P&amp;L</th><th>Schedule</th><th>Reason</th></tr></thead>
+      <tbody>
+{% for t in page.trades %}
+        <tr data-fill="{{ t.id }}">
+          <td class="mono">{{ t.filled_at|et }}</td><td>{{ t.side }}</td><td class="mono">{{ t.symbol }}</td><td>{{ t.asset_class }}</td>
+          <td class="mono num">{{ t.quantity|decimal }}</td><td class="mono num">{{ t.price|decimal }}</td>
+          <td class="mono num">{{ t.gross|money }}</td>
+          <td class="mono num{% if t.realized is not none and t.realized > 0 %} positive{% elif t.realized is not none and t.realized < 0 %} negative{% endif %}">{{ t.realized|money }}</td>
+          <td>{{ t.schedule or "—" }}</td>
+          <td class="reason" data-col="reason">{{ t.reason or "—" }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No trades</p>
+{% endif %}
+</div>
+
+<div class="card">
+  <h2>Runs</h2>
+{% if page.runs %}
+  <p class="run-counts">
+  {% for status, count in page.run_counts.items() %}
+    <span class="badge badge-{{ badges.get(status, 'muted') }}">{{ status }}</span> <span class="mono">{{ count|int }}</span>
+  {% endfor %}
+  </p>
+  <div class="table-wrap">
+    <table class="data runs">
+      <thead><tr><th class="num">Run</th><th>Schedule</th><th>Slot</th><th>Status</th><th class="num">Orders</th><th>Error</th></tr></thead>
+      <tbody>
+{% for run in page.runs %}
+        <tr data-run="{{ run.id }}">
+          <td class="mono num">{{ run.id }}</td><td>{{ run.schedule }}</td>
+          <td class="mono">{% if run.slot_at %}{{ run.slot_at|et }}{% else %}manual{% endif %}</td>
+          <td><span class="badge badge-{{ badges.get(run.status, 'muted') }}">{{ run.status }}</span>{% if run.dry_run %} <span class="badge badge-info">dry run</span>{% endif %}</td>
+          <td class="mono num">{{ run.order_count|int }}</td>
+          <td class="error-text">{{ run.error or "" }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <h3>Errors</h3>
+{% if page.errors %}
+  <ul class="errors">
+  {% for run in page.errors %}
+    <li><span class="mono">{{ run.created_at|et }}</span> {{ run.schedule }} <span class="badge badge-{{ badges.get(run.status, 'muted') }}">{{ run.status }}</span> {{ run.error }}</li>
+  {% endfor %}
+  </ul>
+{% else %}
+  <p class="muted">No errors</p>
+{% endif %}
+{% else %}
+  <p class="muted">No runs yet</p>
+{% endif %}
+</div>
+
+{% if competitor_id == "oversold" %}
+<div class="card scan">
+  <h2>Latest scan</h2>
+{% if page.scan %}
+{% set run, report = page.scan %}
+  <dl class="measures">
+    <div><dt>Run</dt><dd class="mono">{{ run.id }}</dd></div>
+    <div><dt>Slot</dt><dd class="mono">{{ run.slot_at|et }}</dd></div>
+    <div><dt>Run date</dt><dd class="mono">{{ report.run_date }}</dd></div>
+    <div><dt>Last session</dt><dd class="mono">{{ report.last_session }}</dd></div>
+    <div><dt>Universe</dt><dd class="mono">{{ report.universe|int }}</dd></div>
+    <div><dt>Free slots</dt><dd class="mono">{{ report.free_slots|int }}</dd></div>
+    <div><dt>Cash</dt><dd class="mono">{{ report.cash|money }}</dd></div>
+    <div><dt>Position size</dt><dd class="mono">{{ report.position_size|money }}</dd></div>
+    <div><dt>Counts</dt><dd class="mono">{% for reason, count in (report.counts or {}).items() %}{{ reason }} {{ count|int }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
+  </dl>
+  <div class="table-wrap">
+    <table class="data candidates">
+      <thead><tr><th class="num">Rank</th><th>Symbol</th><th class="num">Williams %R</th><th class="num">EMA</th><th>Trend confirmed</th><th class="num">Close</th><th>Quality</th><th class="num">Score</th><th>Outcome</th></tr></thead>
+      <tbody>
+{% for c in report.candidates or [] %}
+        <tr data-candidate="{{ c.symbol }}">
+          <td class="mono num">{{ c.rank }}</td><td class="mono">{{ c.symbol }}</td>
+          <td class="mono num">{{ c.williams_r|decimal }}</td><td class="mono num">{{ c.williams_r_ema|decimal }}</td>
+          <td>{{ "yes" if c.trend_confirmed else "no" }}</td>
+          <td class="mono num">{{ c.close|decimal }}</td>
+          <td>{% if c.quality is none %}—{% elif c.quality.passed %}passed{% else %}failed{% endif %}</td>
+          <td class="mono num">{% if c.quality and c.quality.detail and c.quality.detail.score is not none %}{{ c.quality.detail.score }}{% else %}—{% endif %}</td>
+          <td>{{ c.outcome }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No scan yet</p>
+{% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

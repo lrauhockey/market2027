@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-import app as app_module
 import config
 from app import create_app
+from blueprints.leaderboard import routes
 from engine.season import init_test_season
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,8 +16,10 @@ REAL_FILE = ROOT / "config" / "season.toml"
 
 
 @pytest.fixture
-def real(monkeypatch):
+def real(tmp_path, monkeypatch):
+    # The real season file with a database that does not exist: never data/season.db.
     monkeypatch.setattr(config, "SEASON", "real")
+    monkeypatch.setattr(routes, "season_paths", lambda name: (REAL_FILE, tmp_path / "absent.db"))
 
 
 @pytest.fixture
@@ -29,7 +31,7 @@ def client(real):
 def test_season(tmp_path, monkeypatch):
     paths = (tmp_path / "season-test.toml", tmp_path / "test.db")
     monkeypatch.setattr(config, "SEASON", "test")
-    monkeypatch.setattr(app_module, "season_paths", lambda name: paths if name == "test" else None)
+    monkeypatch.setattr(routes, "season_paths", lambda name: paths if name == "test" else None)
     return paths
 
 
@@ -87,7 +89,7 @@ def test_create_app_without_env_file_or_keys(tmp_path):
     # Copy the app into a folder with no .env and run it with an empty environment.
     for name in ("app.py", "config.py"):
         shutil.copy(ROOT / name, tmp_path / name)
-    for name in ("templates", "static", "engine"):
+    for name in ("templates", "static", "engine", "blueprints", "marketdata", "strategies", "llm"):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
     (tmp_path / "config").mkdir()
     shutil.copy(REAL_FILE, tmp_path / "config" / "season.toml")
@@ -96,6 +98,7 @@ def test_create_app_without_env_file_or_keys(tmp_path):
         "r = create_app().test_client().get('/')\n"
         "assert r.status_code == 200, r.status_code\n"
         "assert 'Active season: 2027' in r.get_data(as_text=True)\n"
+        "assert 'No season database yet' in r.get_data(as_text=True)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],

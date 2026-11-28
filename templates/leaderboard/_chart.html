@@ -1,0 +1,28 @@
+<div class="card chart">
+  <h2>Value over time</h2>
+{% if chart.empty %}
+  <p class="muted">No snapshots yet</p>
+{% else %}
+  <div class="legend">
+  {% for line in chart.series %}
+    <label><input type="checkbox" checked data-series="series-{{ line.key }}"><svg class="swatch" viewBox="0 0 24 8" width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" class="{{ line.classes }}"/></svg>{{ line.label }}</label>
+  {% endfor %}
+  </div>
+  <svg class="chart-svg" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Portfolio values over time">
+  {% for line in chart.series %}
+    <g id="series-{{ line.key }}" class="series {{ line.classes }}">{% if line.points %}<polyline points="{{ line.points }}"/>{% elif line.dot %}<circle cx="{{ line.dot[0] }}" cy="{{ line.dot[1] }}" r="4"/>{% endif %}</g>
+  {% endfor %}
+  </svg>
+  <div class="chart-labels">
+    <span>Low <span class="mono">{{ chart.low|money }}</span> · High <span class="mono">{{ chart.high|money }}</span></span>
+    <span><span class="mono">{{ chart.first }}</span> to <span class="mono">{{ chart.last }}</span></span>
+  </div>
+  <script>
+    document.querySelectorAll(".legend input[data-series]").forEach(function (box) {
+      function show() { document.getElementById(box.dataset.series).style.display = box.checked ? "" : "none"; }
+      box.addEventListener("change", show);
+      show();
+    });
+  </script>
+{% endif %}
+</div>
