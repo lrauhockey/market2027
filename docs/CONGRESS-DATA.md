@@ -69,8 +69,8 @@ Requested:
 - `https://disclosures-clerk.house.gov/public_disc/financial-pdfs/2025FD.zip`:
   HTTP 200, 107,497 bytes, the same `last-modified`.
 - `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/<DocID>.pdf`:
-  HTTP 200, `application/pdf`, for 57 PTRs (the 46 newest, then 11 more that
-  review round 1 found hard to parse), among them electronic `20036875`
+  HTTP 200, `application/pdf`, for 58 PTRs (the 46 newest, then 12 more that
+  the reviews found hard to parse), among them electronic `20036875`
   (3 pages, 12 rows), `20036891` (1 page), `20036848`, and paper `9116403`
   (2 pages, scanned image, no text).
 - `https://disclosures-clerk.house.gov/FinancialDisclosure/ViewSearch`: HTTP
@@ -102,7 +102,14 @@ How the parser reads the text (`marketdata/congress/house.py`):
   blank line marks where a row's block ends.
 - A line after a label line, in the same block, continues that label (a
   wrapped description). If such a line holds an `[XX]` asset code, the filing is
-  `parse_error` rather than a guess.
+  `parse_error` rather than a guess. A blank line just before the page footer
+  (`Filing ID #...`) does not end the block.
+- A label can also wrap across a page break (`20034099`). When a label is open
+  at a page break, the first block after the repeated header (up to the next
+  blank line or label line) is that label's tail if it has no `[XX]` asset
+  code, and rows if it has one: a row's first block always holds its code. A
+  block with no code but a type and two dates could be either, so the filing is
+  then `parse_error`.
 - A row can wrap its asset name and its amount, and a page break can split a
   row: its type, dates and the amount's low half then sit in the middle of the
   asset name, and the high half after the asset code. Both are put back
@@ -305,11 +312,11 @@ click-through, and the electronic PDFs parse cleanly. This is implemented as
   `Amended`) is stored as written, and an amendment that repeats an earlier
   trade is a row of its own. Nothing reconciles them; S15 decides.
 - **Missing tickers.** Bonds, funds and private holdings usually have no
-  `(TICKER)` (62 of 753 rows in the 57 PDFs checked; 34 of 369 in the delay
+  `(TICKER)` (62 of 760 rows in the 58 PDFs checked; 34 of 369 in the delay
   sample). `ticker` is then `None`. A parenthesis that is not ticker-shaped
   (capital letters, digits, `.` or `-`, no spaces) is kept in the asset name.
-- **Exact amounts and the spouse category give `parse_error`.** Of the 57
-  PDFs checked, 53 parsed, 1 is paper and 3 are `parse_error`: `20035563` and
+- **Exact amounts and the spouse category give `parse_error`.** Of the 58
+  PDFs checked, 54 parsed, 1 is paper and 3 are `parse_error`: `20035563` and
   `20035734` report a cash amount such as `$344.99` instead of a range, and
   `20035191` uses the form's `Spouse/DC Over $1,000,000` category. Only
   `$X - $Y` and `Over $X` are read, so the whole filing is then `parse_error`
@@ -407,7 +414,8 @@ Statuses:
   real M/D/YYYY date, an amount that is not `$X - $Y` or `Over $X` (an exact
   amount such as `$344.99`, `Spouse/DC Over $1,000,000`, or more than 15
   digits), no asset code or no `Filing Status` line, a row inside a label's
-  block, or the text has no transaction table. Nothing from that filing is
+  block, a block after a page break that could be a label's tail or a row, or
+  the text has no transaction table. Nothing from that filing is
   stored but the status.
 
 ## What S15 can rely on
