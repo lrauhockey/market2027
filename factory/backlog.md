@@ -10,7 +10,7 @@ with its job id. The plan is in `docs/PLAN.md`.
 - [x] S07 Model configuration and LLM calls (story: factory/stories/S07-llm.md; after: S01) → 004-model-config-llm
 - [x] S04 Strategy runner and scheduler (story: factory/stories/S04-runner.md; after: S02, S03) → 005-strategy-runner
 - [x] S12 AI crypto portfolios (story: factory/stories/S12-ai-crypto.md; after: S04, S07) → 006-ai-crypto-portfolios
-- [ ] S17 Test run before the season (story: factory/stories/S17-test-run.md; after: S04)
+- [x] S17 Test run before the season (story: factory/stories/S17-test-run.md; after: S04) → 007-test-run
 
 ## M1: engine and leaderboard (by 2026-12-06)
 - [ ] S05 Valuation, benchmark and metrics (story: factory/stories/S05-metrics.md; after: S02, S03)
