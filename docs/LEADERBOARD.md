@@ -157,7 +157,8 @@ one for the benchmark over snapshot time, with a `viewBox` and `width: 100%`.
 There is no external script, CDN or chart library. Coordinates are computed
 with `Decimal` and written with 2 places. The y axis runs from the lowest to
 the highest value of all lines; the low and high values and the first and last
-dates are shown under it. Each line has a legend checkbox, checked by default:
+dates are shown under it. Each line has a legend entry (the name and market)
+with a checkbox, checked by default:
 unchecking it hides the line with no reload (a small inline script; with
 scripts off every line shows). The benchmark line is `--text-primary` and
 thicker; competitors cycle through the info, success, warning and danger

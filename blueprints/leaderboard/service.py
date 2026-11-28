@@ -327,7 +327,7 @@ def _coord(value):
 
 def chart(season, history, competitor_ids):
     """The value chart of the benchmark and the given competitors, as SVG coordinates (Decimal only)."""
-    names = {c.id: c.name for c in season.competitors}
+    names = {c.id: f"{c.name} ({c.market})" for c in season.competitors}  # names repeat across markets
     index = {c.id: i for i, c in enumerate(season.competitors)}
     lines = [("benchmark", "S&P 500 (SPY)", "line-benchmark", list(history["benchmark"]))]
     for cid in competitor_ids:

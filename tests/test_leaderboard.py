@@ -615,7 +615,7 @@ def test_chart_coordinates_and_single_points():
     chart = service.chart(SEASON, history, ["oversold", "wheel"])
     bench, oversold, wheel = chart["series"]
     assert bench["points"] == "10.00,150.00 790.00,10.00"
-    assert oversold == {"key": "oversold", "label": SEASON.competitors[9].name,
+    assert oversold == {"key": "oversold", "label": f"{SEASON.competitors[9].name} (stocks)",
                         "classes": "line-color-4 line-dash-1", "points": None, "dot": ("400.00", "290.00")}
     assert (wheel["points"], wheel["dot"]) == (None, None)
     assert (chart["low"], chart["high"], chart["first"], chart["last"]) == (
