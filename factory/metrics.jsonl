@@ -16,3 +16,4 @@
 {"job":"013-leaderboard-pages","date":"2026-11-28","runtime":"claude-code","ended":"merged","rounds":2,"resumes":1,"reworks":0,"changes":{"security":0,"ux":1,"ui":1,"code":1},"escalated":false,"blocked":false,"applied":[]}
 {"job":"014-congress-data-source","date":"2026-11-28","runtime":"claude-code","ended":"needs-human","rounds":3,"resumes":2,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":2},"escalated":true,"blocked":false,"applied":[]}
 {"job":"015-congress-mirror-strategy","date":"2026-11-28","runtime":"claude-code","ended":"merged","rounds":2,"resumes":1,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":1},"escalated":false,"blocked":false,"applied":[]}
+{"job":"016-wheel-strategy-options","date":"2026-11-28","runtime":"claude-code","ended":"needs-human","rounds":0,"resumes":0,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":0},"escalated":false,"blocked":true,"applied":[]}
