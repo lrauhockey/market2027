@@ -5,6 +5,7 @@ from strategies.congress import CongressMirror
 from strategies.example_spy import BuyHoldSpy
 from strategies.oversold import Oversold
 from strategies.trailing_stop import TrailingStop
+from strategies.wheel import Wheel
 
 IMPLEMENTATIONS = {
     "example-spy": BuyHoldSpy,
@@ -17,4 +18,5 @@ IMPLEMENTATIONS = {
     "trailing-stop": TrailingStop,
     "oversold": Oversold,
     "congress": CongressMirror,
+    "wheel": Wheel,
 }

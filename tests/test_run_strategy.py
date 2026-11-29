@@ -11,6 +11,7 @@ from engine.registry import build_registry
 from engine.runner import Runner, RunResult
 from marketdata.calendar import NEW_YORK
 from scripts.run_strategy import main, parse_args, run_command
+from strategies import IMPLEMENTATIONS
 from tests.runner_fakes import (
     DEV_SEASON,
     ROOT,
@@ -129,7 +130,9 @@ def test_with_real_runner(tmp_path):
 def test_not_implemented_with_real_runner(tmp_path):
     db = make_db(tmp_path)
     clock = FakeClock(datetime(2027, 1, 4, 9, 40, tzinfo=NEW_YORK))
-    runner = Runner(db, SEASON, build_registry(SEASON), FreshQuotes(clock), clock)
+    # Every real competitor is implemented: leave one out to see the refusal.
+    without_wheel = {k: v for k, v in IMPLEMENTATIONS.items() if k != "wheel"}
+    runner = Runner(db, SEASON, build_registry(SEASON, without_wheel), FreshQuotes(clock), clock)
     code, out = run(runner, "wheel", "--dry-run")
     assert code == 2
     assert "not implemented" in out[0]
@@ -148,6 +151,14 @@ def test_main_list_on_real_database(tmp_path):
     code = main(["--list", "--db", str(db), "--season", str(ROOT / "config" / "season-dev.toml")], out.append)
     assert code == 0
     assert out == [f"season dev, database {db}", "example-spy implemented"]
+
+
+def test_main_list_on_real_season_shows_the_wheel_implemented(tmp_path):
+    db = make_db(tmp_path)
+    out = []
+    assert main(["--list", "--db", str(db)], out.append) == 0
+    assert "wheel implemented" in out
+    assert not any(line.endswith("not implemented") for line in out)
 
 
 def test_main_missing_database(tmp_path):
