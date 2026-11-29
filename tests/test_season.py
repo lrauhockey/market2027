@@ -71,3 +71,26 @@ def test_ledger_never_creates_a_database(tmp_path):
     with pytest.raises(FileNotFoundError):
         Ledger(db, season, _Open(), lambda: datetime(2027, 1, 4, 10, tzinfo=NY))
     assert not db.exists()
+
+
+def test_options_competitor_needs_an_option_stale_limit(tmp_path):
+    path = tmp_path / "season.toml"
+    path.write_text(SEASON_TOML.read_text().replace("option = 1200\n", ""))
+    with pytest.raises(ValueError, match=r"option = <seconds> under \[stale_quote_seconds\]"):
+        load_season(path)
+    assert load_season(SEASON_TOML).stale_quote_seconds == {"stock": 300, "crypto": 300, "option": 1200}
+    # A season with no options competitor needs no option entry.
+    dev = (ROOT / "config" / "season-dev.toml").read_text().replace("option = 1200\n", "")
+    (tmp_path / "dev.toml").write_text(dev)
+    assert "option" not in load_season(tmp_path / "dev.toml").stale_quote_seconds
+
+
+def test_a_season_without_the_option_limit_is_one_error_line(tmp_path):
+    from scripts.run_strategy import main
+    path = tmp_path / "season.toml"
+    path.write_text(SEASON_TOML.read_text().replace("option = 1200\n", ""))
+    db = tmp_path / "season.db"
+    init_season(db, load_season(SEASON_TOML))
+    out = []
+    assert main(["--list", "--db", str(db), "--season", str(path)], out.append) == 2
+    assert len(out) == 1 and out[0].startswith("error: stale_quote_seconds has no option entry")

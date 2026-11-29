@@ -13,6 +13,7 @@ from pathlib import Path
 
 from engine import ledger
 from engine.ledger import connect
+from engine.options import MULTIPLIER, usable_option_quote
 from engine.runner import LATE_LIMIT
 from marketdata.base import MarketDataError
 from marketdata.calendar import NEW_YORK
@@ -92,6 +93,11 @@ def good_price(value):
     if isinstance(value, Decimal) and not value.is_finite():
         return False
     return value > 0
+
+
+def _per_unit(asset_class):
+    """Shares one unit of quantity stands for: an option contract is 100 shares."""
+    return MULTIPLIER if asset_class == "option" else 1
 
 
 def valuation_slots(season, start, end):
@@ -247,7 +253,8 @@ class Valuer:
                     if source == "average_cost":  # its own cost basis, exact: never another holder's cost
                         positions_cents += cost
                     else:
-                        positions_cents += int((quantity * price * 100).to_integral_value(ROUND_HALF_UP))
+                        positions_cents += int((quantity * price * _per_unit(asset_class) * 100)
+                                               .to_integral_value(ROUND_HALF_UP))
                     stale = stale or source != "quote"
                 competitors.append({
                     "competitor_id": c.id, "cash_cents": cash_cents,
@@ -327,6 +334,8 @@ class Valuer:
 
     @staticmethod
     def _usable(quote, symbol, asset_class):
+        if asset_class == "option":
+            return usable_option_quote(quote, symbol)
         if quote is None or quote.symbol != symbol or quote.asset_class != asset_class:
             return False
         if not good_price(quote.price):
@@ -340,7 +349,8 @@ class Valuer:
         for key in sorted(wanted):
             quote = quotes.get(key)
             if quote is not None:
-                prices[key] = (Decimal(quote.price), _utc(quote.timestamp), "quote")
+                price = (quote.bid + quote.ask) / 2 if key[1] == "option" else Decimal(quote.price)
+                prices[key] = (price, _utc(quote.timestamp), "quote")
                 continue
             row = conn.execute(
                 "SELECT p.price FROM valuation_prices p JOIN valuations v ON v.id = p.valuation_id"
@@ -352,13 +362,14 @@ class Valuer:
                 prices[key] = (Decimal(row[0]), None, "last_good")
                 continue
             # Never priced: each position is valued at its own cost basis. The stored row is the
-            # holders' pooled average cost (their own average cost when there is one holder).
+            # holders' pooled average cost (their own average cost when there is one holder), per
+            # share: an option's is the premium / (contracts x 100).
             held = [(q, cost) for _cash, positions in holdings.values()
                     for s, ac, q, cost in positions if (s, ac) == key]
             if held:
                 quantity = sum(q for q, _cost in held)
                 cost = sum(cost for _q, cost in held)
-                prices[key] = (Decimal(cost) / 100 / quantity, None, "average_cost")
+                prices[key] = (Decimal(cost) / 100 / quantity / _per_unit(key[1]), None, "average_cost")
         return prices
 
     def _fetch_baseline(self, now):

@@ -26,7 +26,7 @@ _DELETED = object()
 @dataclass(frozen=True)
 class Order:
     symbol: str
-    asset_class: str  # "stock" or "crypto"
+    asset_class: str  # "stock", "crypto" or "option" (an OCC contract symbol)
     side: str  # "buy" or "sell"
     quantity: Decimal | int | None = None
     notional: Decimal | int | None = None  # dollars
@@ -64,6 +64,10 @@ class Account:
 
     def positions(self):
         return self._ledger.positions(self._competitor_id)
+
+    def reserved_cash(self):
+        """Cash held as collateral by this competitor's open short puts, in dollars."""
+        return self._ledger.reserved_cash(self._competitor_id)
 
     def orders(self):
         return self._ledger.orders(self._competitor_id)

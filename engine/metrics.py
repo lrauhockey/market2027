@@ -82,8 +82,9 @@ def _read(db_path, season):
                     "SELECT valuation_id, price FROM valuation_prices WHERE symbol = 'SPY'"
                     " AND asset_class = 'stock' AND source != 'average_cost'"
                 )}
+            # Closed trades: stock and crypto sells, option buys to close and settlement option legs.
             sells = conn.execute(
-                "SELECT competitor_id, realized_pnl_cents FROM fills WHERE side = 'sell'"
+                "SELECT competitor_id, realized_pnl_cents FROM fills WHERE realized_pnl_cents IS NOT NULL"
             ).fetchall()
             calls = []
             if {"llm_calls", "runs"} <= tables:

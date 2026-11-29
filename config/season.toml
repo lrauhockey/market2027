@@ -12,6 +12,7 @@ crypto = 25
 [stale_quote_seconds]
 stock = 300
 crypto = 300
+option = 1200
 
 [[competitors]]
 id = "ai-claude-stocks"

@@ -65,6 +65,10 @@ def load_season(path):
             raise ValueError(f"competitor {c['id']!r} has unknown market {c['market']!r}")
         seen.add(c["id"])
         competitors.append(Competitor(c["id"], c["name"], c["market"], c["source"]))
+    stale = dict(data["stale_quote_seconds"])
+    if "option" not in stale and any(c.market == "options" for c in competitors):
+        raise ValueError("stale_quote_seconds has no option entry, needed by the options competitor:"
+                         " add option = <seconds> under [stale_quote_seconds]")
     return Season(
         name=data["name"],
         timezone=data["timezone"],
@@ -72,7 +76,7 @@ def load_season(path):
         end=data["end"].replace(tzinfo=tz),
         starting_cash=Decimal(data["starting_cash"]),
         slippage_bps=dict(data["slippage_bps"]),
-        stale_quote_seconds=dict(data["stale_quote_seconds"]),
+        stale_quote_seconds=stale,
         competitors=tuple(competitors),
     )
 
