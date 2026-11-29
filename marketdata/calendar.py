@@ -44,7 +44,7 @@ class MarketCalendar:
             raise ValueError("is_open needs a timezone-aware datetime")
         if asset_class == "crypto":
             return True
-        if asset_class != "stock":
+        if asset_class not in ("stock", "option"):  # options trade in the stock session
             raise ValueError(f"unknown asset class {asset_class!r}")
         session = self.session(at.astimezone(NEW_YORK).date())
         return session is not None and session[0] <= at < session[1]

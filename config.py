@@ -15,6 +15,8 @@ ALPACA_KEY1 = os.environ.get("ALPACA_KEY1", "")
 ALPACA_SECRET1 = os.environ.get("ALPACA_SECRET1", "")
 # Alpaca stock data feed: "iex" (free plan) or "sip" (paid plan).
 ALPACA_FEED = os.environ.get("ALPACA_FEED", "iex")
+# Alpaca options data feed: "indicative" (free plan) or "opra" (paid plan).
+ALPACA_OPTIONS_FEED = os.environ.get("ALPACA_OPTIONS_FEED", "indicative")
 # LLM provider keys (optional: a slot whose key is empty records missing_key and is skipped).
 CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")

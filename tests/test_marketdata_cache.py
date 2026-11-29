@@ -27,9 +27,9 @@ class Counting(FakeProvider):
         self.calls.append(list(symbols))
         return super().latest_quotes(symbols, asset_class)
 
-    def daily_bars(self, symbols, asset_class, start, end):
+    def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
         self.calls.append(list(symbols))
-        return super().daily_bars(symbols, asset_class, start, end)
+        return super().daily_bars(symbols, asset_class, start, end, adjustment)
 
 
 def quote(symbol):
