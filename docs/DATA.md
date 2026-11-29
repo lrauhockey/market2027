@@ -15,20 +15,32 @@ host.
   not used. A crypto symbol whose bid or ask is missing, zero, negative, not a
   finite number or crossed (bid above ask), or whose quote time is missing, has
   no quote: it is absent from the result.
-- `daily_bars(symbols, asset_class, start, end) -> {symbol: [Bar]}`: daily OHLCV
-  as `Decimal`, `start` to `end` inclusive, oldest first.
+  For options the price is the bid/ask midpoint and the time is the bid/ask
+  quote's, by the same rule as crypto (see "Options").
+- `daily_bars(symbols, asset_class, start, end, adjustment="split") ->
+  {symbol: [Bar]}`: daily OHLCV as `Decimal`, `start` to `end` inclusive,
+  oldest first. `adjustment` is `"split"` (the default) or `"raw"` (unadjusted,
+  for option settlement); any other value raises `ValueError`.
+- `option_chain(underlying, kind, expiry_from, expiry_to, strike_low,
+  strike_high) -> {contract symbol: Quote}`: the underlying's puts or calls in
+  those inclusive ranges that have a usable quote (see "Options").
 - `calendar`: a `MarketCalendar`.
 
-`asset_class` is `"stock"` or `"crypto"`. Crypto symbols use Alpaca's pair form
-(`BTC/USD`). A symbol with no data is absent from the result; it is not an
-error. Implementations:
+`asset_class` is `"stock"`, `"crypto"` or `"option"`. Crypto symbols use
+Alpaca's pair form (`BTC/USD`); option symbols are OCC contract symbols
+(`docs/OPTIONS.md`). A symbol with no data is absent from the result; it is not
+an error. Implementations:
 
 - `AlpacaProvider` (`marketdata/alpaca.py`): HTTP via `requests`, base URL
   `https://data.alpaca.markets` only. Keys `ALPACA_KEY1` and `ALPACA_SECRET1`
   come from `config.py`.
 - `FakeProvider` (`marketdata/fake.py`): in-memory quotes and bars for tests and
   offline work.
-- `CachedProvider` (`marketdata/cache.py`): wraps either one.
+- `CachedProvider` (`marketdata/cache.py`): wraps either one. Its bar cache
+  key includes the adjustment; `option_chain` is passed through uncached.
+- The worker wraps the provider in `LockedProvider` (one call at a time) and,
+  with empty keys, uses `NoKeysProvider`, whose every call (the chain included)
+  raises `MarketDataError`.
 
 ## Feed and plan limits
 Found by `scripts/check_data.py` on 2026-11-27 with the owner's keys:
@@ -51,8 +63,10 @@ Found by `scripts/check_data.py` on 2026-11-27 with the owner's keys:
 
 ## Limits and policies
 - Staleness (`STALENESS_LIMITS`, measured from the quote's timestamp: the
-  latest trade for stocks, the latest bid/ask for crypto): stocks 15 minutes,
-  crypto 5 minutes. A quote is stale when it is older than the limit.
+  latest trade for stocks, the latest bid/ask for crypto and options): stocks
+  15 minutes, crypto 5 minutes, options 1200 seconds. A quote is stale when it
+  is older than the limit. These limits are `check_data.py`'s only; the ledger
+  and the strategies use the season's `stale_quote_seconds`.
 - Batching: at most `BATCH_SIZE = 200` symbols per request; results are merged.
   The S&P 500 takes 3 requests, the small and mid cap list 10.
 - Bars use `adjustment=split` for stocks and follow `next_page_token` until it
@@ -68,6 +82,87 @@ Found by `scripts/check_data.py` on 2026-11-27 with the owner's keys:
   seconds when given, else 1, 2 and 4 seconds. Then `MarketDataError`. Every
   other non-2xx status raises `MarketDataError` with the status and path. HTTP
   calls time out after 30 seconds.
+
+## Options
+The wheel's short puts and covered calls (`docs/OPTIONS.md`) use Alpaca's
+options market data, on the same data host and keys. Nothing calls the
+trading host's `/v2/options/contracts`: the chain comes from the market-data
+snapshots instead.
+
+- **Endpoints**, GET only:
+  - `/v1beta1/options/quotes/latest?symbols=...&feed=...`: the latest bid/ask
+    of named contracts, reply `{"quotes": {symbol: {"bp", "ap", "t", ...}}}`.
+  - `/v1beta1/options/snapshots/{underlying}?feed=&type=&expiration_date_gte=&expiration_date_lte=&strike_price_gte=&strike_price_lte=&limit=1000`:
+    the chain, reply `{"snapshots": {symbol: {"latestQuote", ...}},
+    "next_page_token"}`, followed until the token is empty or null. Rows may
+    also hold `latestTrade`, `dailyBar`, `minuteBar`, `prevDailyBar`, `greeks`
+    and `impliedVolatility`; only `latestQuote` is read. `limit` above 1000 is
+    HTTP 400.
+- **Feed and plan** (`ALPACA_OPTIONS_FEED`, default `indicative`): the free
+  plan's `indicative` feed works. `opra` answers HTTP 403 `OPRA agreement is
+  not signed`: it needs a paid plan and Alpaca's OPRA agreement. Indicative
+  prices are Alpaca's own indicative bid and ask, derived from OPRA and
+  possibly delayed; they are **not** OPRA's national best bid and offer.
+- **The quote rule** (the crypto rule, shared code): an option quote's price is
+  the bid/ask midpoint and its time is the bid/ask time. It is absent when the
+  quote is not an object, the bid or ask is missing, not a finite number or 0
+  or less, the bid is above the ask, or the time is missing or unreadable. The
+  last trade is never used. On 2026-11-28 most far out-of-the-money contracts
+  had a bid of `0` (no bidder): they have no quote.
+- **Batching**: at most 100 symbols per quotes request (`OPTION_BATCH_SIZE`;
+  101 is HTTP 400 `symbol limit is 100`, measured). Results are merged.
+- **Bad symbols**: an expired contract (`KO250117P00060000`) or an unknown root
+  (`ZZZZ270115P00060000`) is simply absent from the reply and the others are
+  quoted. A symbol not in the form Alpaca accepts, `^[A-Z]{1,5}\d{6,7}[CP]\d{8}$`
+  (a 6-letter root, lower case, `BAD`), fails the **whole** request with HTTP
+  400 `invalid symbol`. So `latest_quotes` never sends such a symbol: it is
+  absent from the result and the other symbols of the batch keep their quotes
+  (case 030). `option_chain` on an underlying that is not 1 to 5 capital
+  letters (`BRK.B`, whose contracts use the root `BRKB`) has no standard
+  contracts: it makes no request and returns `{}`. Any other non-2xx reply, or a
+  reply without a `quotes` or `snapshots` object, raises `MarketDataError`.
+- **Chain rows**: every returned symbol must parse with
+  `engine.options.parse_contract` and match the request (root equal to the
+  underlying, kind, expiry and strike range); other rows are dropped. In the
+  sample below every one of 172 symbols parsed and matched.
+- **Settlement close**: settlement reads the underlying's daily bar for the
+  expiry day with `adjustment=raw`, so a split between the expiry day and the
+  settlement run cannot change the close compared with the unadjusted strike.
+  It is the IEX daily bar's close (the stock feed), which can differ from the
+  official consolidated close by a few cents: a close within cents of the
+  strike can settle differently than at a real broker.
+- **No usable quote means no trade**: the ledger refuses an option order whose
+  quote fails the rule (`missing_quote`) or is older than the season's
+  `stale_quote_seconds.option` (`stale_quote`); the wheel only places orders
+  from quotes that pass both, judged with the clock read after the fetch.
+- **Stale limit: 1200 s** (`option = 1200` in both season files),
+  provisional. Indicative quotes may be delayed by about 15 minutes, so the
+  stock limit of 300 s could reject every option trade; 1200 s allows a
+  15-minute delay plus a 5-minute check interval. It must be confirmed by a
+  market-hours run of `check_data.py` (below).
+
+### Measured
+`scripts/check_data.py` probes the puts and calls of 6 liquid S&P 500
+underlyings priced $20 to $150 (KO, PFE, BAC, CSCO, T, WFC), in the wheel's
+window: expiries 7 to 21 days out, strikes within 5% of 10% below (puts) and
+10% above (calls) the price. It prints the contracts returned and parsed, those
+with a usable quote, the latest-quote ages and median spread, the feed, the
+`opra` result and how bad symbols are answered.
+
+Run 2026-11-29 01:05 UTC (Saturday 2026-11-28 20:05 ET, market closed; the
+last session was Friday's 13:00 early close), feed `indicative`:
+
+| Contracts returned | Parsed | Usable quote (chain) | Usable latest quote | Quote age min / median / max | Median spread |
+| --- | --- | --- | --- | --- | --- |
+| 172 | 172 (0 failures) | 125 | 125 (72%) | 111,270 s / 111,906 s / 273,908 s | $0.08 |
+
+The ages are those of Friday's last quotes, about 31 hours old at a weekend
+run, so they say nothing about delay in market hours. **The 1200 s limit is
+not confirmed yet**: run `venv/bin/python scripts/check_data.py` during market
+hours on a trading day and record the ages here. If the median age of usable
+quotes is above 1200 s, or fewer than half of the sampled contracts have a
+usable quote, the wheel would rarely trade: that is a decision for the owner
+(a longer limit, or the paid `opra` feed), never a silent change.
 
 ## SEC EDGAR
 The oversold strategy's quality filter (`docs/OVERSOLD.md` "Quality filter

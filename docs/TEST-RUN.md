@@ -103,6 +103,31 @@ needs `ops.py stop` and `ops.py start` again. No reset is
 needed: the SEC cache is its own file, `data/sec_cache.db`, created on the first
 scan.
 
+The update that adds the wheel and options (S13) needs **no reset**: short
+options are rows of the existing `positions` table and the layout does not
+change. It does need one line in the test season file, because the season now
+requires an option stale limit when it lists the wheel. After `ops.py stop`
+and `git pull` above, and before `ops.py start`, open `data/season-test.toml`
+in an editor and add this line under `[stale_quote_seconds]`, after `crypto =
+300`:
+
+```toml
+option = 1200
+```
+
+Without it the worker, `season.py` and `run_strategy.py` stop with one line,
+`error: stale_quote_seconds has no option entry, needed by the options
+competitor: add option = <seconds> under [stale_quote_seconds]`, and the
+leaderboard shows the same error in a card. Check the file with:
+
+```bash
+venv/bin/python scripts/season.py report
+```
+
+It must print the competitors (`wheel implemented ...`) and no `error:` line;
+then go on with the rest of the update. The wheel trades from its next slot
+once the worker restarts.
+
 ## When a reset is needed
 
 Only when the database layout changes: the worker's runs or `season.py report`

@@ -33,8 +33,9 @@ never calls `Ledger.submit`, `Ledger.apply_split`, `Runner.run_slot`,
 `Runner.run_now`, `Valuer.snapshot_slot`, `Valuer.snapshot_now` or
 `UsageStore.record`, and never loads a season file: the route gives it the
 season, the database path and the clock. It reads through `metrics.leaderboard`,
-`metrics.series`, `Ledger.cash`/`positions`/`fills`, `Runner.runs`/`run_report`/
-`latest_report`, and plain SELECTs on `engine.ledger.connect`. A `Runner` (built
+`metrics.series`, `Ledger.cash`/`positions`/`fills`/`reserved_cash`,
+`Runner.runs`/`run_report`/`latest_report`, and plain SELECTs on
+`engine.ledger.connect`. A `Runner` (built
 with an empty registry and no market data, so no strategy is made) is used only
 when all five runner tables exist; without them the pages show no runs and no
 scan. Opening the database in WAL mode may create its `-wal` and `-shm` files.
@@ -97,9 +98,24 @@ with status `missed`).
 - **Positions** (`Ledger.positions`): symbol, asset class, quantity, average
   cost and cost basis, or `No positions`. No market price or unrealized P&L is
   shown: values come from the snapshots.
+- **Open cycles** (`wheel` only, after Positions): `Premium collected`, the
+  net option premium over the season (the gross of every option sale minus
+  the gross of every option buy to close; settlement legs are 0), and
+  `Collateral reserved` (`Ledger.reserved_cash`). Then one row per cycle of the
+  wheel's `cycles` state, read with a plain SELECT on `strategy_state`
+  (`competitor_id = 'wheel'`, `key = 'cycles'`) and decoded like the runner's
+  state, in underlying order: underlying; started (ET); phase (`put`, `call`,
+  or an `awaiting settlement` badge when its open option's expiry has passed);
+  the open option's contract, put or call, strike, expiry, contracts and
+  premium received (minus its cost basis), or `—`; the shares held and their
+  average cost, or `—`; and the cycle's premium, the net option premium of the
+  fills on contracts of that underlying filled at or after the cycle started.
+  With no state, an empty one, or no `strategy_state` table: `No open cycles`.
+  Other competitors' pages have no such card.
 - **Trades**: every fill, newest first: time, side, symbol, asset class,
-  quantity, price, gross, realized P&L (sells only; green above 0, red below),
-  the run's schedule and the reason (below), or `No trades`.
+  quantity, price, gross, realized P&L (every fill that has one: sells, option
+  buys to close and settlement legs; green above 0, red below), the run's
+  schedule and the reason (below), or `No trades`.
 - **Runs**: counts by status over the season; the newest 50 runs with id,
   schedule, slot time (or `manual`), status badge (`ok` green, `error` red,
   `missed` and `interrupted` amber, `running` blue), a `dry run` badge, order
@@ -113,9 +129,11 @@ with status `missed`).
   close, quality passed and score, outcome), or `No scan yet`.
 
 ## Trade reasons
-A fill's run is the `run_orders` row whose `ledger_order_id` is the fill's
-order id and whose run belongs to the same competitor. Its reason is the first
-that applies:
+A fill whose order key starts with `settle:` (an option settlement, which has
+no run) gets the note of its `cash_journal` row as its reason, for example
+`assigned: XYZ put 45 expired 2027-01-15, close 44.00`. For any other fill, its
+run is the `run_orders` row whose `ledger_order_id` is the fill's order id and
+whose run belongs to the same competitor. Its reason is the first that applies:
 
 1. **Model reason**: the run's newest `llm_calls` row with outcome `ok`, matched
    on both `competitor_id` and `run_id = CAST(runs.id AS TEXT)`, parsed with
@@ -128,10 +146,11 @@ that applies:
 2. **Report reason** (`Runner.run_report`): an `exits` report's holding with the
    fill's symbol and outcome `sell` gives `exit: <reason>`; a `scan` report's
    candidate with outcome `buy` gives `oversold scan: rank <rank>, Williams %R
-   <value>`; a `checks` report (trailing stop or congress) gives the `reason`
-   of the order whose `seq` is the fill's `run_orders.seq` (`hard_exit`,
-   `trailing_stop`, `stop_loss`, `add_20`, `add_15`, and for congress
-   `disclosed_sale`).
+   <value>`; a `checks` report (trailing stop, congress or wheel) or a wheel
+   `open` report gives the `reason` of the order whose `seq` is the fill's
+   `run_orders.seq` (`hard_exit`, `trailing_stop`, `stop_loss`, `add_20`,
+   `add_15`, for congress `disclosed_sale`, and for the wheel `open_put`,
+   `close_50`, `sell_put`, `sell_call` and `sell_leftover`).
 3. A run of schedule `stops`: `stop loss`.
 4. Otherwise `—` (also for trailing-stop checks fills from before the `checks`
    report existed, and for congress `mirror` buy and sell fills: the `mirror`

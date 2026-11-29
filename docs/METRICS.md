@@ -65,6 +65,22 @@ position; a competitor's value is cash plus its position values. No slippage
 is applied to valuations. All arithmetic is exact (`Decimal` and integer
 cents).
 
+**Options** (the wheel's short puts and covered calls, `docs/OPTIONS.md`): the
+held contracts are asked for in one `latest_quotes(contracts, "option")` call.
+A quote is usable by `engine.options.usable_option_quote` (an option `Quote`
+for that contract with a finite `Decimal` bid and ask both above 0, the bid at
+most the ask, and an aware time), the same check the ledger and the wheel use;
+its price is the bid/ask midpoint (Assumption 3 of the wheel spec: the
+midpoint, not the ask a buy-back would pay). A contract stands for 100 shares,
+so its value in cents is `quantity * price * 100 * 100`, rounded half up: a
+short's quantity is negative, so its value is negative (a liability). Last good
+prices work as above. With no price ever, each holder's short is valued at its
+own cost basis (minus the premium it received), never another holder's; the
+informational price row is the holders' total cost basis / (total contracts x
+100), a price per share like a quote. An option held after its expiry day,
+before the runner settles it, is valued by these same rules (its last quote or
+carried-over price).
+
 ## Benchmark
 SPY's price from the season start, no dividends (D4). The baseline day is the
 first trading day whose 09:30 ET open is at or after `season.start`
@@ -95,8 +111,8 @@ ones of both triggers, stale included.
 | Return minus S&P 500 | competitor return minus benchmark return, both unrounded at the newest snapshot, then rounded; none when that snapshot has no benchmark value |
 | Benchmark return % | `(SPY price / baseline - 1) * 100` at the newest snapshot with a SPY price |
 | Maximum drawdown % | over the starting cash then each snapshot value in time order, the largest `(running peak - value) / running peak * 100`; `0.00` when it never falls. The benchmark's uses the starting cash then each benchmark value |
-| Closed trades | sell fills (a trim counts) |
-| Wins, win rate % | sell fills with realized P&L > 0; `wins / closed trades * 100`, none with no closed trades |
+| Closed trades | fills with a realized P&L: stock and crypto sells (a trim counts), option buys to close, and the option leg of each settlement (assigned, called away or expired). Stock buys, option sales and an assignment's share purchase have none. A called-away settlement's share sale is a sell and counts too |
+| Wins, win rate % | those fills with realized P&L > 0; `wins / closed trades * 100`, none with no closed trades |
 | Days in market | distinct New York dates of snapshots at which the competitor held any position |
 | AI cost | `llm_calls` of the competitor's scheduled runs (`runs.trigger = 'schedule'`): input and output tokens of every attempt (failed ones included), the exact sum of priced `cost_usd`, and the count of unpriced calls. Manual dry runs and calls with no run are not counted |
 
