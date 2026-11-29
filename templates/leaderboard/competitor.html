@@ -56,6 +56,52 @@
 {% endif %}
 </div>
 
+{% if competitor_id == "wheel" %}
+{% set w = page.wheel %}
+<div class="card cycles">
+  <h2>Open cycles</h2>
+  <dl class="measures">
+    <div><dt>Premium collected</dt><dd class="mono" data-col="premium">{{ w.premium|money }}</dd></div>
+    <div><dt>Collateral reserved</dt><dd class="mono" data-col="reserved">{{ w.reserved|money }}</dd></div>
+  </dl>
+{% if w.cycles %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Open cycles table">
+    <table class="data cycles">
+      <thead><tr><th>Underlying</th><th>Started</th><th>Phase</th><th>Option</th><th>Type</th><th class="num">Strike</th><th>Expiry</th><th class="num">Contracts</th><th class="num">Premium received</th><th class="num">Shares</th><th class="num">Average cost</th><th class="num">Cycle premium</th></tr></thead>
+      <tbody>
+{% for c in w.cycles %}
+{% set o = c.option %}
+        <tr data-cycle="{{ c.underlying }}">
+          <td class="mono">{{ c.underlying }}</td>
+          <td class="mono">{{ c.started_at|et }}</td>
+          <td data-col="phase">{% if c.phase == "awaiting settlement" %}<span class="badge badge-warning">awaiting settlement</span>{% else %}{{ c.phase }}{% endif %}</td>
+{% if o %}
+          <td class="mono" data-col="contract">{{ o.symbol }}</td><td data-col="kind">{{ o.kind }}</td>
+          <td class="mono num" data-col="strike">{{ o.strike|money }}</td>
+          <td class="mono" data-col="expiry">{{ o.expiry.isoformat() }}</td>
+          <td class="mono num" data-col="contracts">{{ o.contracts|decimal }}</td>
+          <td class="mono num" data-col="option_premium">{{ o.premium|money }}</td>
+{% else %}
+          <td data-col="contract">—</td><td>—</td><td class="num">—</td><td>—</td><td class="num">—</td><td class="num">—</td>
+{% endif %}
+{% if c.stock %}
+          <td class="mono num" data-col="shares">{{ c.stock.quantity|decimal }}</td>
+          <td class="mono num" data-col="stock_cost">{{ c.stock.average_cost|money }}</td>
+{% else %}
+          <td class="num" data-col="shares">—</td><td class="num">—</td>
+{% endif %}
+          <td class="mono num" data-col="cycle_premium">{{ c.premium|money }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No open cycles</p>
+{% endif %}
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Trades</h2>
 {% if page.trades %}
