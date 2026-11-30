@@ -73,8 +73,8 @@
 {% set o = c.option %}
         <tr data-cycle="{{ c.underlying }}">
           <td class="mono">{{ c.underlying }}</td>
-          <td class="mono">{{ c.started_at|et }}</td>
-          <td data-col="phase">{% if c.phase == "awaiting settlement" %}<span class="badge badge-warning">awaiting settlement</span>{% else %}{{ c.phase }}{% endif %}</td>
+          <td class="mono wrap">{{ c.started_at|et }}</td>
+          <td class="wrap" data-col="phase">{% if c.phase == "awaiting settlement" %}<span class="badge badge-warning">awaiting settlement</span>{% else %}{{ c.phase }}{% endif %}</td>
 {% if o %}
           <td class="mono" data-col="contract">{{ o.symbol }}</td><td data-col="kind">{{ o.kind }}</td>
           <td class="mono num" data-col="strike">{{ o.strike|money }}</td>

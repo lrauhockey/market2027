@@ -2,6 +2,7 @@
 import sqlite3
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 
 from app import create_app
 from blueprints.leaderboard import service
@@ -15,6 +16,7 @@ from tests.test_leaderboard import Page, html, snapshot_of
 
 D = Decimal
 W = "wheel"
+ROOT = Path(__file__).resolve().parent.parent
 PAGE_NOW = datetime(2027, 1, 16, 12, 0, tzinfo=NEW_YORK)  # a Saturday: ABC's 01-15 put has expired
 
 
@@ -98,7 +100,9 @@ def test_open_cycles_card(tmp_path):
                 "stock_cost", "cycle_premium"):
         assert mono[col], col
     assert all(page.tables_wrapped)
-    assert '<td class="mono">2027-01-11 09:40 ET</td>' in text
+    # Started and Phase may wrap, so the 12 columns fit at desktop width (case 024).
+    assert '<td class="mono wrap">2027-01-11 09:40 ET</td>' in text
+    assert '<td class="wrap" data-col="phase"><span class="badge badge-warning">awaiting settlement</span></td>' in text
     # The settlement fills give their note as the reason.
     reasons = [cols["reason"] for _k, cols in page.rows if "reason" in cols]
     note = "assigned: QQQ put 90 expired 2027-01-08, close 85.00"
@@ -118,6 +122,9 @@ def test_no_state_shows_no_open_cycles(tmp_path):
     season_file, db = wheel_db(tmp_path, cycles=False)
     text = html(client(db, season_file), "/competitor/wheel")
     assert "No open cycles" in text
+    # The empty-state line keeps the same gap below the measures as a table (case 026).
+    css = (ROOT / "static" / "css" / "base.css").read_text()
+    assert ".measures + .table-wrap,\n.measures + p {\n  margin-top: 16px;" in css
     assert Page(text).col("reserved") == "$28,000.00"
 
 
