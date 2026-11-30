@@ -1,6 +1,7 @@
 status: applied
 target: factory/lessons.md
 scope: kit
+targets: 004, 008
 measure: rounds
 source: coach
 applied_after: 016-wheel-strategy-options

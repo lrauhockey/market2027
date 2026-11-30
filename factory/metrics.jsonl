@@ -17,3 +17,5 @@
 {"job":"014-congress-data-source","date":"2026-11-28","runtime":"claude-code","ended":"needs-human","rounds":3,"resumes":2,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":2},"escalated":true,"blocked":false,"applied":[]}
 {"job":"015-congress-mirror-strategy","date":"2026-11-28","runtime":"claude-code","ended":"merged","rounds":2,"resumes":1,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":1},"escalated":false,"blocked":false,"applied":[]}
 {"job":"016-wheel-strategy-options","date":"2026-11-28","runtime":"claude-code","ended":"needs-human","rounds":0,"resumes":0,"reworks":0,"changes":{"security":0,"ux":0,"ui":0,"code":0},"escalated":false,"blocked":true,"applied":[]}
+{"job":"016-wheel-strategy-options","date":"2026-11-30","runtime":"claude-code","ended":"needs-human","rounds":3,"resumes":2,"reworks":1,"changes":{"security":0,"ux":2,"ui":2,"code":3},"questions":0,"escalated":true,"blocked":false,"applied":["002-fix-every-instance-of-a-finding"],"recurred":["005","015","024","026","029"]}
+{"event":"audit","date":"2026-11-30","job":"016-wheel-strategy-options"}
