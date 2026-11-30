@@ -497,6 +497,48 @@ def test_market_data_errors_leave_cycles_unchanged(tmp_path):
         ("QQQ270125P00090000", "option", "sell", 2, "filled")]
 
 
+def during_model_call(s, change):
+    """Run `change(s)` while the picker call is in flight (a slow model, case 029)."""
+    complete_json = s.client.complete_json
+
+    def slow(*args, **kwargs):
+        result = complete_json(*args, **kwargs)
+        change(s)
+        return result
+    s.client.complete_json = slow
+
+
+def test_put_is_selected_from_the_price_fetched_after_the_model_call(tmp_path):
+    s = Setup(tmp_path)
+    s.data.options = {PUT: ("0.80", "0.90"), "XYZ270125P00036000": ("0.30", "0.40")}
+
+    def drop(s):
+        s.clock.now += timedelta(seconds=600)
+        s.data.stocks["XYZ"] = "40.00"
+    during_model_call(s, drop)
+    result = s.run("open", OPEN1)
+    assert orders(result) == [("XYZ270125P00036000", "option", "sell", 5, "filled")]
+    assert [c for c in s.data.quote_calls if c[1] == "stock"][-1] == (("XYZ",), "stock")
+
+
+@pytest.mark.parametrize("change", [
+    lambda s: s.data.ages.update(XYZ=timedelta(seconds=301)),
+    lambda s: s.data.stocks.pop("XYZ"),
+    lambda s: s.data.stocks.update(XYZ="19.99"),
+    lambda s: s.data.stocks.update(XYZ="150.01"),
+    lambda s: s.data.fail.add("stock"),
+], ids=["stale", "missing", "below_range", "above_range", "market_data_error"])
+def test_no_usable_price_after_the_model_call_is_no_price(tmp_path, change):
+    s = Setup(tmp_path)
+    s.data.options = {PUT: ("0.80", "0.90")}
+    during_model_call(s, change)
+    result = s.run("open", OPEN1)
+    assert (result.status, result.orders, result.report["outcome"], result.report["symbol"]) == (
+        "ok", (), "no_price", "XYZ")
+    assert s.state() == {}
+    assert s.data.chain_calls == []
+
+
 def test_chain_market_data_error_at_open_is_no_contract(tmp_path):
     s = Setup(tmp_path)
     s.data.fail = {"chain"}

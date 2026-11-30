@@ -118,7 +118,10 @@ class Wheel(Strategy):
             return []
         symbol = result.data["symbol"].strip().upper()
         report["symbol"] = symbol
-        price = quotes[symbol].price
+        price = self._price_now(context, symbol)  # the model call may take minutes (case 029)
+        if price is None:
+            report["outcome"] = "no_price"
+            return []
         found = _find(context, symbol, "put", price * (1 - PUT_BELOW), price)
         if found is None:
             report["outcome"] = "no_contract"
@@ -134,6 +137,23 @@ class Wheel(Strategy):
         report["outcome"] = "open_put"
         report["orders"] = [{"seq": 0, "symbol": contract_symbol, "reason": "open_put"}]
         return [Order(contract_symbol, OPTION, "sell", quantity=contracts)]
+
+    @staticmethod
+    def _price_now(context, symbol):
+        """The pick's stock price fetched again after the model call, or None.
+
+        None when the fetch fails, or the quote is unusable, stale at the clock read
+        after the fetch, or outside $20 to $150.
+        """
+        try:
+            quotes = context.market_data.latest_quotes([symbol], STOCK)
+        except MarketDataError:
+            return None
+        if not decisions.fresh_symbols(quotes, [symbol], STOCK, context.clock(),
+                                       context.account.stale_quote_seconds(STOCK)):
+            return None
+        price = quotes[symbol].price
+        return price if PRICE_MIN <= price <= PRICE_MAX else None
 
     def prompt(self, at, in_cycle, eligible, slot):
         """The filled prompt: identical inputs give identical text."""

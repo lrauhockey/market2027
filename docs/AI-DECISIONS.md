@@ -605,8 +605,13 @@ ledger, settlement and split rules are in `docs/OPTIONS.md`.
   market data call). Free cash = `cash() - reserved_cash()`. One
   `latest_quotes` call for the universe; with no eligible symbol it reports
   `no_candidates` (no model call). With no LLM client the run is `error`.
-  Otherwise it asks `picker` and selects a put on the pick (below) at target
-  strike price x 0.90 (`PUT_BELOW`). No contract (an empty or unusable chain,
+  Otherwise it asks `picker`. The model call can take minutes, so the pick's
+  stock quote is then fetched again; it must be usable, fresh by
+  `stale_quote_seconds("stock")` with the clock read after that fetch, and
+  priced $20 to $150. Otherwise (a `MarketDataError` from that fetch too) the
+  run reports `no_price` with no order and no cycle. From that price it
+  selects a put on the pick (below) at target strike price x 0.90
+  (`PUT_BELOW`). No contract (an empty or unusable chain,
   or a `MarketDataError` from it): `no_contract`. Contracts 0, or collateral
   (strike x 100 x contracts) above free cash: `insufficient_cash`. Otherwise
   the cycle is added with phase `put` and one order sells the contracts
@@ -672,7 +677,7 @@ ledger, settlement and split rules are in `docs/OPTIONS.md`.
 - **Reports**: every `open` run stores `{"kind": "open", "outcome", "symbol",
   "contract", "contracts", "orders": [{"seq", "symbol", "reason": "open_put"}]}`
   with outcome `open_put`, `no_free_slot`, `no_candidates`, `no_pick`,
-  `no_contract` or `insufficient_cash` (`symbol`, `contract` and `contracts`
+  `no_price`, `no_contract` or `insufficient_cash` (`symbol`, `contract` and `contracts`
   are `null` until known). A `checks` run that orders stores `{"kind":
   "checks", "orders": [{"seq", "symbol", "reason"}]}` with reasons
   `close_50`, `sell_put`, `sell_call` and `sell_leftover`; one with no order
