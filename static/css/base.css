@@ -71,6 +71,16 @@ html, body {
   margin-top: 16px;
 }
 
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.nav .brand {
+  font-weight: 600;
+}
+
 .nav a {
   color: var(--text-secondary);
   font-weight: 500;
@@ -209,6 +219,30 @@ table.data td.error-text {
 }
 
 .errors li + li {
+  margin-top: 6px;
+}
+
+/* ---- status page and season changes ---- */
+
+.line {
+  overflow-wrap: anywhere;
+}
+
+.line + .line,
+.table-wrap + .line,
+.measures + h3 {
+  margin-top: 8px;
+}
+
+.changes {
+  list-style: none;
+}
+
+.changes li {
+  overflow-wrap: anywhere;
+}
+
+.changes li + li {
   margin-top: 6px;
 }
 

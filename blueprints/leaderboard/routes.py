@@ -33,7 +33,7 @@ def _error(exc):
     return render_template("leaderboard/error.html", message=message), 500
 
 
-def _page(template, read, competitor_id=None):
+def _page(template, read, competitor_id=None, **extra):
     name, season_file, db_path = _paths()
     if not Path(season_file).is_file():
         return render_template("leaderboard/missing.html", name=name)
@@ -45,7 +45,7 @@ def _page(template, read, competitor_id=None):
         abort(404)
     clock = current_app.config["LEADERBOARD_CLOCK"]
     now = clock()
-    common = {"season": season, "state": service.season_state(season, now), "competitor_id": competitor_id}
+    common = {"season": season, "state": service.season_state(season, now), "competitor_id": competitor_id, **extra}
     if not Path(db_path).is_file():
         return render_template(template, page=None, **common)
     try:
@@ -57,7 +57,8 @@ def _page(template, read, competitor_id=None):
 
 @bp.get("/")
 def index():
-    return _page("leaderboard/index.html", service.leaderboard_page)
+    changes = service.season_changes(current_app.config["SEASON_CHANGELOG"])
+    return _page("leaderboard/index.html", service.leaderboard_page, changes=changes)
 
 
 @bp.get("/competitor/<competitor_id>")

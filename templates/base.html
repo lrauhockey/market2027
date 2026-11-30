@@ -8,7 +8,7 @@
 </head>
 <body>
   <main class="container">
-    <nav class="nav"><a href="{{ url_for('leaderboard.index') }}">Market 2027 leaderboard</a></nav>
+    <nav class="nav"><span class="brand">Market 2027</span> <a href="{{ url_for('leaderboard.index') }}">Leaderboard</a> <a href="{{ url_for('status.index') }}">Status</a></nav>
     {% block content %}{% endblock %}
   </main>
 </body>

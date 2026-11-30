@@ -4,6 +4,9 @@
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% include "leaderboard/_status.html" %}
+{% endif %}
+{% include "leaderboard/_changes.html" %}
+{% if page %}
 {% set b = page.benchmark %}
 <div class="card">
   <h2>Leaderboard</h2>

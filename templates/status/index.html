@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+
+{% block title %}Status · Market 2027{% endblock %}
+
+{% block content %}
+{% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info", "stale": "warning"} %}
+{% include "leaderboard/_season.html" %}
+{% if page %}
+{% set w = page.worker %}
+<div class="card worker">
+  <h2>Worker</h2>
+{% if w.state == "running" %}
+  <p><span class="badge badge-success">Worker running</span> pid <span class="mono" data-col="pid">{{ w.pid }}</span>, last heartbeat <span class="mono" data-col="heartbeat">{{ w.at|et }}</span></p>
+{% elif w.state == "not_responding" %}
+  <p><span class="badge badge-danger">Worker not responding</span>
+  {% if w.unreadable %}heartbeat unreadable{% else %}last heartbeat <span class="mono" data-col="heartbeat">{{ w.at|et }}</span> (pid <span class="mono">{{ w.pid }}</span>){% endif %}</p>
+{% else %}
+  <p><span class="badge badge-warning">Worker stopped</span> No heartbeat file: start it with venv/bin/python scripts/ops.py start worker</p>
+{% endif %}
+</div>
+
+{% set v = page.valuations %}
+<div class="card runs">
+  <h2>Runs</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Runs by competitor table">
+    <table class="data">
+      <thead><tr><th>Competitor</th><th>Last scheduled run</th><th>Schedule</th><th>Status</th><th>Next run</th><th>Schedule</th></tr></thead>
+      <tbody>
+{% for r in page.runs %}
+        <tr data-competitor="{{ r.competitor_id }}">
+          <td class="name">{{ r.name }} <span class="secondary mono">{{ r.competitor_id }}</span>{% if not r.implemented %} <span class="badge badge-muted">not implemented</span>{% endif %}</td>
+{% if r.last %}
+          <td class="mono" data-col="last">{{ r.last.slot_at|et }}</td><td data-col="last_schedule">{{ r.last.schedule }}</td>
+          <td data-col="last_status"><span class="badge badge-{{ badges.get(r.last.status, 'muted') }}">{{ r.last.status }}</span></td>
+{% else %}
+          <td class="muted" data-col="last">No run yet</td><td>—</td><td>—</td>
+{% endif %}
+{% if r.next %}
+          <td class="mono" data-col="next">{{ r.next[0]|et }}</td><td data-col="next_schedule">{{ r.next[1] }}</td>
+{% else %}
+          <td data-col="next">—</td><td>—</td>
+{% endif %}
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="line">Next valuation snapshot: <span class="mono" data-col="next_valuation">{{ v.next|et }}</span></p>
+  <p class="line">Latest valuation snapshot: {% if v.latest %}<span class="mono" data-col="latest_valuation">{{ v.latest.at|et }}</span> <span class="badge badge-{{ badges.get(v.latest.status, 'muted') }}">{{ v.latest.status }}</span>{% else %}<span class="muted">No snapshot yet</span>{% endif %}</p>
+</div>
+
+{% set b = page.backups %}
+<div class="card backups">
+  <h2>Backups</h2>
+{% if b.at %}
+  <p class="line">Newest backup: <span class="mono" data-col="backup_at">{{ b.at|et }}</span></p>
+  <p class="line mono" data-col="backup_path">{{ b.path }}</p>
+{% else %}
+  <p class="muted">No backup yet</p>
+{% endif %}
+{% if b.overdue %}
+  <p class="line"><span class="badge badge-warning">Backup overdue</span> No backup in the last 26 hours: see docs/RUNBOOK.md</p>
+{% endif %}
+</div>
+
+<div class="card errors-card">
+  <h2>Errors</h2>
+{% if page.errors %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Run errors table">
+    <table class="data errors-table">
+      <thead><tr><th>Time</th><th>Competitor</th><th>Schedule</th><th>Status</th><th>Error</th></tr></thead>
+      <tbody>
+{% for e in page.errors %}
+        <tr data-row="error">
+          <td class="mono">{{ e.created_at|et }}</td><td class="mono">{{ e.competitor_id }}</td><td>{{ e.schedule }}</td>
+          <td><span class="badge badge-{{ badges.get(e.status, 'muted') }}">{{ e.status }}</span></td>
+          <td class="error-text">{{ e.error or "—" }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No errors</p>
+{% endif %}
+</div>
+
+{% set d = page.data %}
+<div class="card data-failures">
+  <h2>Data failures</h2>
+  <dl class="measures">
+    <div><dt>missing_quote orders</dt><dd class="mono" data-col="missing_quote">{{ d.counts.missing_quote|int }}</dd></div>
+    <div><dt>stale_quote orders</dt><dd class="mono" data-col="stale_quote">{{ d.counts.stale_quote|int }}</dd></div>
+    <div><dt>Stale snapshots</dt><dd class="mono" data-col="stale">{{ d.counts.stale|int }}</dd></div>
+    <div><dt>Missed snapshots</dt><dd class="mono" data-col="missed">{{ d.counts.missed|int }}</dd></div>
+  </dl>
+{% if d.orders or d.snapshots %}
+{% if d.orders %}
+  <h3>Rejected orders</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Orders rejected for market data table">
+    <table class="data">
+      <thead><tr><th>Time</th><th>Competitor</th><th>Schedule</th><th>Symbol</th><th>Asset class</th><th>Reason</th></tr></thead>
+      <tbody>
+{% for o in d.orders %}
+        <tr data-row="data-order">
+          <td class="mono">{{ o.created_at|et }}</td><td class="mono">{{ o.competitor_id }}</td><td>{{ o.schedule }}</td>
+          <td class="mono error-text">{{ o.symbol }}</td><td>{{ o.asset_class }}</td>
+          <td><span class="badge badge-warning">{{ o.reject_reason }}</span></td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+{% if d.snapshots %}
+  <h3>Stale and missed snapshots</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Stale and missed snapshots table">
+    <table class="data">
+      <thead><tr><th>Time</th><th>Status</th><th>Trigger</th></tr></thead>
+      <tbody>
+{% for s in d.snapshots %}
+        <tr data-row="data-snapshot">
+          <td class="mono">{{ s.at|et }}</td><td><span class="badge badge-warning">{{ s.status }}</span></td><td>{{ s.trigger }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+{% else %}
+  <p class="muted">No data failures</p>
+{% endif %}
+</div>
+
+{% set m = page.models %}
+<div class="card model-failures">
+  <h2>Model failures</h2>
+{% if m.slots %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Model calls by slot table">
+    <table class="data">
+      <thead><tr><th>Slot</th><th class="num">Calls</th><th class="num">Failed</th></tr></thead>
+      <tbody>
+{% for s in m.slots %}
+        <tr data-row="slot-{{ s.slot }}">
+          <td class="mono">{{ s.slot }}</td><td class="mono num" data-col="calls">{{ s.calls|int }}</td><td class="mono num" data-col="failed">{{ s.failed|int }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+{% if m.failures %}
+  <h3>Newest failed calls</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Failed model calls table">
+    <table class="data">
+      <thead><tr><th>Time</th><th>Competitor</th><th>Slot</th><th>Provider</th><th>Model</th><th>Outcome</th><th>Error</th></tr></thead>
+      <tbody>
+{% for f in m.failures %}
+        <tr data-row="model-failure">
+          <td class="mono">{{ f.created_at|et }}</td><td class="mono">{{ f.competitor_id }}</td><td class="mono">{{ f.slot }}</td>
+          <td>{{ f.provider }}</td><td class="mono error-text">{{ f.model }}</td>
+          <td><span class="badge badge-danger">{{ f.outcome }}</span></td>
+          <td class="error-text">{{ f.error or "—" }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No model failures</p>
+{% endif %}
+</div>
+{% endif %}
+{% endblock %}
