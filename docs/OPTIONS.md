@@ -193,7 +193,7 @@ option on the wrong side of a split, its outcome stands. These commands cannot
 correct it; that is left to the owner.
 
 ### Applying a split while the wheel holds options
-In the table, E is the open option's expiry day, N is the first trading day
+In the table, E is the held option's expiry day, N is the first trading day
 after E, and S is the split's effective date (the first session at post-split
 prices). The runner settles at the wheel's 09:30 `checks` run on N. That same
 run can at once sell a new option on the stock (`sell_put` after a worthless
@@ -205,11 +205,21 @@ and never replayed (`docs/RUNNER.md`), so do not wait for the morning.
 
 | Split | Effective date | What to do |
 | --- | --- | --- |
-| Any, no option open on the stock | any | Step 4 alone, on S. |
+| Any, no option held on the stock | any | Step 4 alone, on S, before 09:30. |
 | Whole forward | S on or before E | Step 4 alone, on S, before 09:30. The option is adjusted, and settlement on E is right. |
 | Any | S = N | Evening of E: steps 1, 2, 3, 4, 5. The raw close of E is pre-split, as is the strike. |
 | Not whole | S on or before E | Evening of E: steps 1, 2, 3b, 4, 5. Step 3b settles on pre-split terms. Until then the ledger holds the shares unsplit, for every competitor. |
-| Not whole | S after N | The runner settles correctly on N. If it sold a new option on the stock before S, that option has pre-split terms: follow the row above at its expiry. Otherwise step 4 alone, on S. |
+| Any | S after N | Nothing for this option: the runner settles it correctly on N. Do not apply the split before S. Then choose the row again (see below). |
+
+An option is held from its sale until it settles, so an expired option that
+has not settled yet is still held. When S is after N, the run on N, or any
+later run before S, can sell a new option on the stock. That option has
+pre-split terms. Choose its row again with its own E and N:
+- S on or before its E: the whole forward or the not whole row;
+- S = its N: the S = N row;
+- S after its N: this row again, and the runner settles it correctly.
+
+When no option on the stock is held on S, follow the first row.
 
 If the worker was not stopped and the runner settled an option after a
 non-whole split that took effect on or before its expiry day, see the
