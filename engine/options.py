@@ -133,7 +133,7 @@ def settle_due(ledger, market_data, competitor_id, now):
             bars = market_data.daily_bars(underlyings, "stock", day, day, adjustment="raw")
         except MarketDataError as exc:
             logger.warning("%s: no settlement close for %s expiring %s: %s; retried at the next run",
-                           competitor_id, ", ".join(s for s, _c in due[day]), day, exc)
+                           competitor_id, ", ".join(s for s, _c in due[day]), day, " ".join(str(exc).split()))
             break
         for symbol, contract in due[day]:
             close = next((b.close for b in bars.get(contract.underlying, []) if b.day == day), None)

@@ -562,17 +562,20 @@ def test_no_settlement_bar_leaves_the_option_open_until_one_exists(tmp_path, cap
     assert s.held() == {"XYZ": (D(400), D("18000.00"))}
 
 
-def test_settlement_market_data_error_lets_the_run_go_on(tmp_path):
+def test_settlement_market_data_error_lets_the_run_go_on(tmp_path, caplog):
     s = Setup(tmp_path)
     open_put(s)
 
     def down(*args, **kwargs):
-        raise MarketDataError("bars down")
+        raise MarketDataError("bars down:\n<html>\r\n\t502 Bad Gateway\n</html>\n")
 
     s.data.daily_bars = down
     result = s.run("checks", SETTLE1)
     assert (result.status, result.orders) == ("ok", ())
     assert PUT in s.held()
+    [message] = [r.getMessage() for r in caplog.records if "no settlement close" in r.getMessage()]
+    assert message == (f"wheel: no settlement close for {PUT} expiring 2027-01-25:"
+                       " bars down: <html> 502 Bad Gateway </html>; retried at the next run")
 
 
 # ---- acceptance 8: rules enforced ----

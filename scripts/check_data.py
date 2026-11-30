@@ -25,6 +25,7 @@ from strategies.wheel import (
     PUT_BELOW,
     STRIKE_BAND,
 )
+from worker import one_line
 
 UNIVERSES = (("sp500", "stock"), ("small_mid", "stock"), ("crypto", "crypto"))
 BAR_PATHS = {"stock": "/v2/stocks/bars", "crypto": "/v1beta3/crypto/us/bars"}
@@ -53,7 +54,7 @@ def check_sip(provider):
     try:
         quotes = sip.latest_quotes(["SPY"], "stock")
     except MarketDataError as exc:
-        print(f"sip feed for SPY: not allowed ({exc})")
+        print(f"sip feed for SPY: not allowed ({one_line(exc)})")
     else:
         print(f"sip feed for SPY: allowed, {len(quotes)} quote returned")
     provider.retries_seen += sip.retries_seen
@@ -70,7 +71,8 @@ def check_bars(provider):
         raw = (provider.get(BAR_PATHS[asset_class], params).get("bars") or {}).get(symbol) or []
         latest = raw[-1]["t"] if raw else "none"
         last_day = bars[-1].day if bars else "none"
-        print(f"{symbol} daily bars {start} to {end}: {len(bars)} bars, latest day {last_day}, raw timestamp {latest}")
+        print(one_line(f"{symbol} daily bars {start} to {end}: {len(bars)} bars, latest day {last_day},"
+                       f" raw timestamp {latest}"))
 
 
 def _raw_chain(provider, underlying, kind, low, high, start, end):
@@ -146,19 +148,19 @@ def check_options(provider):
         try:
             got = opra.latest_quotes([probe], "option")
         except MarketDataError as exc:
-            print(f"  opra feed for {probe}: not allowed ({exc})")
+            print(f"  opra feed for {probe}: not allowed ({one_line(exc)})")
         else:
             print(f"  opra feed for {probe}: allowed, {len(got)} quote returned")
         provider.retries_seen += opra.retries_seen
         reply = provider.get("/v1beta1/options/quotes/latest",
                              {"symbols": ",".join((probe, *UNKNOWN_CONTRACTS)), "feed": provider.options_feed})
         answered = sorted(reply.get("quotes") or {})
-        print(f"  expired or unknown contracts {', '.join(UNKNOWN_CONTRACTS)} with {probe}:"
-              f" reply holds {', '.join(answered) or 'nothing'}")
+        print("  " + one_line(f"expired or unknown contracts {', '.join(UNKNOWN_CONTRACTS)} with {probe}:"
+                              f" reply holds {', '.join(answered) or 'nothing'}"))
     try:
         provider.get("/v1beta1/options/quotes/latest", {"symbols": "BAD", "feed": provider.options_feed})
     except MarketDataError as exc:
-        print(f"  a symbol not in Alpaca's form (BAD): {exc}")
+        print(f"  a symbol not in Alpaca's form (BAD): {one_line(exc)}")
 
 
 def main():
@@ -174,7 +176,7 @@ def main():
         check_bars(provider)
         check_options(provider)
     except MarketDataError as exc:
-        print(f"error: {exc}")
+        print(f"error: {one_line(exc)}")
         return 1
     print(f"429 retries seen: {provider.retries_seen}")
     return 0

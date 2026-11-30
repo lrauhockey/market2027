@@ -297,7 +297,21 @@ def test_calendar_opens_options_with_stocks():
 
 # ---- check_data.py ----
 
-def test_check_data_options_probe(monkeypatch, capsys):
+MESSY = '{"message":\n"agreement\r\nis not\tsigned"}\n'  # an error body with a newline, CRLF and a tab
+
+
+def load_check_data():
+    spec = importlib.util.spec_from_file_location("check_data", ROOT / "scripts" / "check_data.py")
+    check_data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check_data)
+    return check_data
+
+
+@pytest.mark.parametrize("opra_body, bad_body", [
+    ('{"message":"OPRA agreement is not signed"}\n', fixture("alpaca_option_quotes_bad_symbol.json")),
+    (MESSY, MESSY),
+], ids=["live", "multi_line"])
+def test_check_data_options_probe(monkeypatch, capsys, opra_body, bad_body):
     spec = importlib.util.spec_from_file_location("check_data", ROOT / "scripts" / "check_data.py")
     check_data = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check_data)
@@ -317,9 +331,9 @@ def test_check_data_options_probe(monkeypatch, capsys):
                 f"{root}1{expiry}{kind}00046000": {"latestQuote": {"bp": 1, "ap": 1.2, "t": fresh}},
                 f"{root}{expiry}{kind}00044000": {"latestQuote": {"bp": 0, "ap": 1.2, "t": fresh}}}})
         if params.get("feed") == "opra":
-            return FakeResponse(403, text='{"message":"OPRA agreement is not signed"}')
+            return FakeResponse(403, text=opra_body)
         if params["symbols"] == "BAD":
-            return FakeResponse(400, text=fixture("alpaca_option_quotes_bad_symbol.json"))
+            return FakeResponse(400, text=bad_body)
         known = [s for s in params["symbols"].split(",") if s.endswith("00045000") and s[:-15].isalpha()
                  and not s.startswith(("KO25", "ZZZZ"))]
         return FakeResponse(body={"quotes": {s: {"bp": 1, "ap": 1.2, "t": fresh} for s in known}})
@@ -336,6 +350,30 @@ def test_check_data_options_probe(monkeypatch, capsys):
     assert "latest quotes: 12 of 24 contracts have a usable quote (50%)" in out
     assert "median bid/ask spread: 0.2" in out
     assert "feed: indicative" in out
-    assert "opra feed for" in out and "not allowed" in out
+    lines = out.splitlines()
+    [opra] = [line for line in lines if "opra feed for" in line]
+    assert "not allowed (Alpaca returned HTTP 403" in opra and opra.endswith("signed\"})")
     assert "reply holds" in out and "KO250117P00060000" not in out.split("reply holds")[1].splitlines()[0]
-    assert "(BAD): Alpaca returned HTTP 400" in out
+    [bad] = [line for line in lines if "(BAD)" in line]
+    assert "(BAD): Alpaca returned HTTP 400" in bad and bad.endswith("}")
+    assert all(line.startswith(("Options", "  ")) for line in lines)
+
+
+def test_check_data_prints_each_error_on_one_line(monkeypatch, capsys):
+    check_data = load_check_data()
+    monkeypatch.setattr(check_data, "AlpacaProvider",
+                        lambda *a, **kw: AlpacaProvider(KEY, SECRET, session=FakeSession(
+                            lambda path, params: FakeResponse(403, text=MESSY)), sleep=lambda s: None, **kw))
+    provider, _ = make(raw('{}'))
+    check_data.check_sip(provider)
+    assert capsys.readouterr().out == (
+        'sip feed for SPY: not allowed (Alpaca returned HTTP 403 for /v2/stocks/snapshots: {"message":'
+        ' "agreement is not signed"})\n')
+
+    def fail(provider):
+        raise MarketDataError("down:\n<html>\r\n\t502</html>\n")
+    monkeypatch.setattr(check_data.config, "ALPACA_KEY1", KEY)
+    monkeypatch.setattr(check_data.config, "ALPACA_SECRET1", SECRET)
+    monkeypatch.setattr(check_data, "check_universes", fail)
+    assert check_data.main() == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "error: down: <html> 502</html>"
