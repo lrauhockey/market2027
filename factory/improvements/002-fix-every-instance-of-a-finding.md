@@ -1,9 +1,9 @@
-status: proposed
+status: applied
 target: factory/lessons.md
 scope: kit
 measure: rounds
 source: coach
-applied_after:
+applied_after: 016-wheel-strategy-options
 
 ## Why
 Job 005-strategy-runner needed a third round only because the round-1 fix for
