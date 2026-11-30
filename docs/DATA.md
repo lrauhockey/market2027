@@ -124,7 +124,7 @@ snapshots instead.
 - **Chain rows**: every returned symbol must parse with
   `engine.options.parse_contract` and match the request (root equal to the
   underlying, kind, expiry and strike range); other rows are dropped. In the
-  sample below every one of 172 symbols parsed and matched.
+  sample below every one of 176 symbols parsed and matched.
 - **Settlement close**: settlement reads the underlying's daily bar for the
   expiry day with `adjustment=raw`, so a split between the expiry day and the
   settlement run cannot change the close compared with the unadjusted strike.
@@ -135,11 +135,11 @@ snapshots instead.
   quote fails the rule (`missing_quote`) or is older than the season's
   `stale_quote_seconds.option` (`stale_quote`); the wheel only places orders
   from quotes that pass both, judged with the clock read after the fetch.
-- **Stale limit: 1200 s** (`option = 1200` in both season files),
-  provisional. Indicative quotes may be delayed by about 15 minutes, so the
-  stock limit of 300 s could reject every option trade; 1200 s allows a
-  15-minute delay plus a 5-minute check interval. It must be confirmed by a
-  market-hours run of `check_data.py` (below).
+- **Stale limit: 1200 s** (`option = 1200` in both season files).
+  Indicative quotes may be delayed by about 15 minutes, so the stock limit of
+  300 s could reject every option trade; 1200 s allows a 15-minute delay plus
+  a 5-minute check interval. The market-hours run below confirmed it: the
+  median quote age was 4 s.
 
 ### Measured
 `scripts/check_data.py` probes the puts and calls of 6 liquid S&P 500
@@ -149,20 +149,20 @@ window: expiries 7 to 21 days out, strikes within 5% of 10% below (puts) and
 with a usable quote, the latest-quote ages and median spread, the feed, the
 `opra` result and how bad symbols are answered.
 
-Run 2026-11-29 01:05 UTC (Saturday 2026-11-28 20:05 ET, market closed; the
-last session was Friday's 13:00 early close), feed `indicative`:
+Run 2026-11-30 15:30 UTC (Monday 10:30 ET, market open), feed `indicative`:
 
 | Contracts returned | Parsed | Usable quote (chain) | Usable latest quote | Quote age min / median / max | Median spread |
 | --- | --- | --- | --- | --- | --- |
-| 172 | 172 (0 failures) | 125 | 125 (72%) | 111,270 s / 111,906 s / 273,908 s | $0.08 |
+| 176 | 176 (0 failures) | 125 | 125 (71%) | 0 s / 4 s / 197 s | $0.10 |
 
-The ages are those of Friday's last quotes, about 31 hours old at a weekend
-run, so they say nothing about delay in market hours. **The 1200 s limit is
-not confirmed yet**: run `venv/bin/python scripts/check_data.py` during market
-hours on a trading day and record the ages here. If the median age of usable
-quotes is above 1200 s, or fewer than half of the sampled contracts have a
-usable quote, the wheel would rarely trade: that is a decision for the owner
-(a longer limit, or the paid `opra` feed), never a silent change.
+No usable quote was older than 1200 s. The indicative feed was not delayed by
+15 minutes in this run: most quotes were seconds old. A min of `-0` printed
+means a quote time a fraction of a second after the local clock.
+
+If a later run finds the median age of usable quotes above 1200 s, or fewer
+than half of the sampled contracts with a usable quote, the wheel would rarely
+trade: that is a decision for the owner (a longer limit, or the paid `opra`
+feed), never a silent change.
 
 ## SEC EDGAR
 The oversold strategy's quality filter (`docs/OVERSOLD.md` "Quality filter
