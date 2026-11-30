@@ -2,7 +2,8 @@
 
 Run from the repo root: venv/bin/python worker.py [--db PATH [--season config/season.toml]]
 Without --db it runs the active season (SEASON in .env). One worker per database:
-it holds `<db>.worker.lock` while it runs. Importing this module starts nothing.
+it holds `<db>.worker.lock` while it runs, writes `<db>.worker.heartbeat` at each
+tick and takes the daily backup. Importing this module starts nothing.
 """
 import argparse
 import logging
@@ -12,6 +13,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -21,10 +23,17 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 import config
+from engine.backup import Backups, daily_time
 from engine.registry import build_registry
 from engine.runner import Runner
 from engine.schedule import slots
-from engine.season import load_season, season_paths, worker_lock, worker_lock_holder
+from engine.season import (
+    heartbeat_path,
+    load_season,
+    season_paths,
+    worker_lock,
+    worker_lock_holder,
+)
 from engine.valuation import Valuer, valuation_slots
 from llm.client import LLMClient
 from llm.models import load_models
@@ -40,6 +49,7 @@ TICK_SECONDS = 15
 DEFAULT_SEASON = ROOT / "config" / "season.toml"
 MODELS_FILE = ROOT / "config" / "models.toml"
 ONE_MICROSECOND = timedelta(microseconds=1)
+BACKUP_RETRY = timedelta(minutes=10)  # at most one backup attempt per 10 minutes
 # What a bad --season file or --db file raises while the worker or command starts.
 SETUP_ERRORS = (OSError, ValueError, KeyError, TypeError, ArithmeticError, sqlite3.Error)
 
@@ -157,19 +167,50 @@ def keep_awake(out=print):
     return proc
 
 
+def write_heartbeat(path, now):
+    """Write `<UTC ISO time> <pid>` to `path` through a temporary file in the same folder."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(f"{now.astimezone(UTC).isoformat()} {os.getpid()}\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def run_loop(worker, stop, heartbeat, clock, wait=TICK_SECONDS):
+    """Until `stop` is set: write the heartbeat, tick, wait. Neither failing stops the loop."""
+    while not stop.is_set():
+        try:
+            write_heartbeat(heartbeat, clock())
+        except Exception:
+            logger.exception("could not write the heartbeat %s", heartbeat)
+        try:
+            worker.tick()
+        except Exception:
+            logger.exception("tick failed")
+        stop.wait(wait)
+
+
 class Worker:
-    def __init__(self, runner, registry, season, clock, executor=None, valuer=None):
-        """`valuer`: the Valuer taking the scheduled snapshots, or None for none."""
+    def __init__(self, runner, registry, season, clock, executor=None, valuer=None, backups=None):
+        """`valuer`: the Valuer taking the scheduled snapshots, or None for none.
+        `backups`: the engine.backup.Backups taking the daily backup, or None for none."""
         self.runner = runner
         self.registry = registry
         self.season = season
         self.clock = clock
         self.valuer = valuer
+        self.backups = backups
         self._ids = registry.implemented()
-        workers = len(self._ids) + (valuer is not None)
+        workers = len(self._ids) + (valuer is not None) + (backups is not None)
         self.executor = executor or ThreadPoolExecutor(max_workers=max(1, workers))
         self._jobs = {}  # competitor id -> Future of its job in flight
         self._valuation_job = None  # Future of the valuation job in flight
+        self._backup_job = None  # Future of the backup job in flight
+        self._backup_tried = None  # when the newest backup job was submitted (UTC)
 
     def _now(self):
         now = self.clock()
@@ -209,6 +250,7 @@ class Worker:
             if due:
                 self._jobs[competitor_id] = self.executor.submit(self._run_due, competitor_id, due)
         self._tick_valuations(now)
+        self._tick_backup(now)
 
     def due_valuations(self, now):
         """Every scheduled snapshot time after the newest scheduled one, up to min(now, season end),
@@ -246,6 +288,40 @@ class Worker:
                 logger.info("%s", one_line(f"valuation {at.isoformat()} {result.status}"))
         except Exception:
             logger.exception("valuation job failed")
+
+    def backup_due(self, now):
+        """True when no backup is newer than the most recent 17:00 ET, from the first one at or
+        after the season start. A day the worker missed is caught up once, not once per day."""
+        at = daily_time(now)
+        if at < self.season.start.astimezone(UTC):
+            return False
+        latest = self.backups.latest_at()
+        return latest is None or latest < at
+
+    def _tick_backup(self, now):
+        if self.backups is None:
+            return
+        job = self._backup_job
+        if job is not None and not job.done():
+            return
+        if self._backup_tried is not None and now < self._backup_tried + BACKUP_RETRY:
+            return
+        try:
+            due = self.backup_due(now)
+        except Exception:
+            logger.exception("could not check the backups")
+            return
+        if due:
+            self._backup_tried = now
+            self._backup_job = self.executor.submit(self._run_backup)
+
+    def _run_backup(self):
+        try:
+            path = self.backups.take(self._now())
+        except Exception:
+            logger.exception("backup failed")
+            return
+        logger.info("%s", one_line(f"backup {path}"))
 
     def _run_due(self, competitor_id, due):
         try:
@@ -314,19 +390,19 @@ def _run(season_file, db_path):
     except (*SETUP_ERRORS, RuntimeError) as exc:  # RuntimeError: the database schema version
         print(one_line(f"error: {exc}"), file=sys.stderr)
         return 2
-    worker = Worker(runner, registry, season, clock, valuer=valuer)
+    worker = Worker(runner, registry, season, clock, valuer=valuer, backups=Backups(db_path, season_file, season))
     stop = threading.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
     keep_awake(out)
-    while not stop.is_set():
-        try:
-            worker.tick()
-        except Exception:
-            logger.exception("tick failed")
-        stop.wait(TICK_SECONDS)
+    heartbeat = heartbeat_path(db_path)
+    run_loop(worker, stop, heartbeat, clock)
     out("stopping: waiting for runs in progress")
     worker.shutdown()
+    try:
+        heartbeat.unlink(missing_ok=True)
+    except OSError:
+        logger.exception("could not remove the heartbeat %s", heartbeat)
     return 0
 
 

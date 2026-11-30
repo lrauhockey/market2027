@@ -26,7 +26,8 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 # SEC request and every candidate is no_user_agent, so oversold buys nothing).
 SEC_USER_AGENT = os.environ.get("SEC_USER_AGENT", "")
 # Which season the app, worker and scripts use: real (config/season.toml, data/season.db, the
-# default) or test (data/season-test.toml, data/test.db). Any other value fails at startup.
+# default), test (the dry run: data/season-test.toml, data/test.db) or dev
+# (config/season-dev.toml, data/dev.db). Any other value fails at startup.
 SEASON = os.environ.get("SEASON", "real")
-if SEASON not in ("test", "real"):
-    raise RuntimeError(f"SEASON must be test or real, not {SEASON!r}")
+if SEASON not in ("dev", "test", "real"):
+    raise RuntimeError(f"SEASON must be dev, test or real, not {SEASON!r}")

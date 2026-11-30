@@ -2,13 +2,19 @@
 
 Run from the repo root:
   venv/bin/python scripts/ops.py start|stop|status [app|worker] [--port N]
+  venv/bin/python scripts/ops.py install [--port N]
+  venv/bin/python scripts/ops.py uninstall
 No target means both: start does the app then the worker, stop the worker then
 the app. Output goes to logs/app.log and logs/worker.log. The worker counts as
 running while it holds its database's worker lock (one worker per database);
 the app's pid is in data/run/app.pid. stop sends SIGTERM only, never SIGKILL.
+install writes the LaunchAgent ~/Library/LaunchAgents/local.market2027.plist that
+runs `ops.py start` once at each login; uninstall unloads and removes it. Neither
+starts or stops anything now. See docs/RUNBOOK.md.
 """
 import argparse
 import os
+import plistlib
 import signal
 import subprocess
 import sys
@@ -25,6 +31,10 @@ from worker import SETUP_ERRORS, one_line
 START_WAIT_SECONDS = 3
 STOP_WAIT_SECONDS = 60
 POLL_SECONDS = 0.5
+DEFAULT_PORT = 5080
+LABEL = "local.market2027"
+# What `launchctl bootout` prints for an agent that is not loaded (exit 3 or 113).
+NOT_LOADED = ("No such process", "Could not find service")
 
 
 class System:
@@ -59,12 +69,21 @@ class System:
     def monotonic(self):
         return time.monotonic()
 
+    def uid(self):
+        return os.getuid()
+
+    def launchctl(self, args):
+        """Run launchctl with `args`; (exit code, its output)."""
+        result = subprocess.run(["launchctl", *args], check=False, capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
+
 
 class Ops:
-    def __init__(self, root, system, out):
+    def __init__(self, root, system, out, home=None):
         self.root = Path(root)
         self.system = system
         self.out = out
+        self.plist = Path(home or Path.home()) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
         self.season_file, self.db_path = season_paths(config.SEASON)
         self.pid_file = self.root / "data" / "run" / "app.pid"
         self.logs = self.root / "logs"
@@ -152,6 +171,53 @@ class Ops:
         self.out(one_line(f"worker running (pid {_pid(pid)})") if running else "worker stopped")
         return 0
 
+    # ---- the LaunchAgent ----
+
+    def install(self, port):
+        if self._other_root() is not None:
+            return 1
+        args = [self.python, str(self.root / "scripts" / "ops.py"), "start"]
+        if port is not None:
+            args += ["--port", str(port)]
+        log = str(self._log("launchd"))
+        agent = {"Label": LABEL, "ProgramArguments": args, "WorkingDirectory": str(self.root),
+                 "RunAtLoad": True, "AbandonProcessGroup": True, "StandardOutPath": log, "StandardErrorPath": log}
+        self.logs.mkdir(parents=True, exist_ok=True)  # launchd does not create the log's folder
+        self.plist.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.plist, "wb") as f:
+            plistlib.dump(agent, f)
+        self.out(one_line(f"installed {self.plist}: starts app and worker at each login"))
+        return 0
+
+    def uninstall(self):
+        if not self.plist.exists():
+            self.out("not installed")
+            return 0
+        if self._other_root() is not None:
+            return 1
+        code, output = self.system.launchctl(["bootout", f"gui/{self.system.uid()}/{LABEL}"])
+        if code != 0 and not any(text in output for text in NOT_LOADED):
+            self.out(one_line(f"error: launchctl bootout failed ({code}): {output}"))
+            return 1
+        self.plist.unlink()
+        self.out(one_line(f"uninstalled {self.plist}"))
+        return 0
+
+    def _other_root(self):
+        """The other clone's root (after an error line) when the plist belongs to one, else None."""
+        if not self.plist.exists():
+            return None
+        try:
+            with open(self.plist, "rb") as f:
+                root = plistlib.load(f).get("WorkingDirectory")
+        except Exception as exc:  # noqa: BLE001 - any unreadable plist is refused the same way
+            self.out(one_line(f"error: cannot read {self.plist}: {type(exc).__name__}: {exc}"))
+            return ""
+        if root == str(self.root):
+            return None
+        self.out(one_line(f"error: {self.plist} starts another clone, {root}: uninstall it from there first"))
+        return root
+
     # ---- helpers ----
 
     def _log(self, name):
@@ -189,21 +255,30 @@ def _pid(pid):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Start, stop and check the app and the worker.")
-    parser.add_argument("action", choices=("start", "stop", "status"))
+    parser.add_argument("action", choices=("start", "stop", "status", "install", "uninstall"))
     parser.add_argument("target", nargs="?", choices=("app", "worker"), help="default: both")
-    parser.add_argument("--port", type=int, default=5080, help="the app's port (default: 5080)")
+    parser.add_argument("--port", type=int, help=f"the app's port (default: {DEFAULT_PORT})")
     args = parser.parse_args(argv)
-    if not 1 <= args.port <= 65535:
+    if args.port is not None and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
+    if args.action in ("install", "uninstall") and args.target is not None:
+        parser.error(f"{args.action} takes no target")
+    if args.action == "uninstall" and args.port is not None:
+        parser.error("uninstall takes no --port")
     return args
 
 
-def main(argv=None, out=print, system=None, root=ROOT):
-    """Exit 0 ok, 1 refused or failed, 2 bad arguments."""
+def main(argv=None, out=print, system=None, root=ROOT, home=None):
+    """Exit 0 ok, 1 refused or failed, 2 bad arguments. `home`: the home folder (tests)."""
     args = parse_args(argv)
-    ops = Ops(root, system or System(), out)
+    ops = Ops(root, system or System(), out, home)
+    if args.action == "install":
+        return ops.install(args.port)
+    if args.action == "uninstall":
+        return ops.uninstall()
     if args.action == "start":
-        steps = {"app": lambda: ops.start_app(args.port), "worker": ops.start_worker}
+        port = args.port or DEFAULT_PORT
+        steps = {"app": lambda: ops.start_app(port), "worker": ops.start_worker}
         order = ("app", "worker")
     elif args.action == "stop":
         steps = {"app": ops.stop_app, "worker": ops.stop_worker}
