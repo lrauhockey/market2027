@@ -166,19 +166,128 @@ the shares:
   of 0.001 it raises `ValueError` and changes nothing.
 - **Any other ratio** (3-for-2, any reverse split) while an option on `symbol`
   is open raises `ValueError` naming the competitor and the contract, and
-  changes nothing, shares included. **What to do**: apply the split after the
-  option has settled (after its expiry and the next real run). Until then the
-  settlement compares a post-split raw close with the pre-split strike, which
-  can misjudge assignment; such splits are rare for $20 to $150 large caps.
-  This is a known limit (wheel spec Assumption 8), open for the owner to
-  confirm or to ask for deliverable-adjusted contracts.
+  changes nothing, shares included. Such splits are rare for $20 to $150 large
+  caps. This is a known limit (wheel spec Assumption 8), open for the owner to
+  confirm or to ask for deliverable-adjusted contracts. Apply such a split
+  with the procedure below.
 - A split with no option open behaves exactly as before. The `quote`, when
   given, must be a stock quote of `symbol` with a `Decimal` or int price above
   0 (never a float or bool), or the split raises and changes nothing.
 
-A forward split can leave a call-phase cycle with fewer than 100 shares only
-after a refused split was applied later; the wheel sells such leftover shares
-(`sell_leftover`) and ends the cycle.
+**A split that takes effect after an option's expiry** must wait until that
+option has settled, whatever its ratio. Settlement compares the expiry day's
+raw (pre-split) close with the contract's strike. `apply_split` accepts a
+whole forward split of an expired but unsettled option and moves its strike
+(a 2-for-1 turns the 45 put into a 22.50 put). An assigned put would then
+settle `expired`. Use the procedure below for it too.
+
+### Applying a split after an option settles
+The runner settles an expired option at the wheel's next real run, and the
+same run lets the wheel sell a new option on the same stock at once (`sell_put`
+after a worthless expiry, `sell_call` after an assignment). After that run the
+split is refused again. So settle by hand while the worker is stopped, between
+the expiry day's close (16:00 New York) and the next trading day's 09:30
+`checks` run. Do it in the evening: a slot the stopped worker misses by 15
+minutes or more is recorded `missed` and never replayed (`docs/RUNNER.md`).
+The commands use the active season (`SEASON` in `.env`). The examples use XYZ,
+a 1-for-2 split and a post-split price of 90.00.
+
+1. Stop the worker. It prints `stopped worker (pid N)` or `worker is not
+   running`.
+
+```bash
+venv/bin/python scripts/ops.py stop worker
+```
+
+2. Check that it is stopped. The last line must be `worker stopped`.
+
+```bash
+venv/bin/python scripts/ops.py status worker
+```
+
+3. Settle the wheel's due options. This uses the same code and the same raw
+   daily close as the runner, and places no other order.
+
+```bash
+venv/bin/python - <<'EOF'
+from datetime import UTC, datetime
+
+import config
+from engine.ledger import Ledger
+from engine.options import settle_due
+from engine.season import load_season, season_paths
+from marketdata.calendar import MarketCalendar
+from worker import build_market_data
+
+
+def clock():
+    return datetime.now(UTC)
+
+
+season_file, db = season_paths(config.SEASON)
+ledger = Ledger(db, load_season(season_file), MarketCalendar(), clock)
+print("settled:", settle_due(ledger, build_market_data(clock), "wheel", clock()))
+print("open options:", [p["symbol"] for p in ledger.positions("wheel") if p["asset_class"] == "option"])
+ledger.close()
+EOF
+```
+
+   It prints the outcome of each option settled, for example `settled:
+   {'XYZ270125P00045000': 'assigned'}`, then `open options: [...]`. The
+   option must be in the first line with `assigned`, `called_away` or
+   `expired`, and absent from the second.
+   - `settled: {}` with the option still open means no usable raw close for
+     the expiry day yet: a `no settlement close` or `no usable ... close`
+     warning is printed. Wait a few minutes after the close and run this step
+     again.
+   - Before the expiry day's 16:00 close nothing is due: `settled: {}` with no
+     warning. Wait for the close.
+4. Apply the split. The quote is the stock's price **after** the split. It pays
+   cash in lieu of a fraction of a share; a whole forward split with no
+   fraction may pass `None` instead. Change the symbol, ratio and price.
+
+```bash
+venv/bin/python - <<'EOF'
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import config
+from engine.ledger import Ledger
+from engine.season import load_season, season_paths
+from marketdata.base import Quote
+from marketdata.calendar import MarketCalendar
+
+
+def clock():
+    return datetime.now(UTC)
+
+
+season_file, db = season_paths(config.SEASON)
+ledger = Ledger(db, load_season(season_file), MarketCalendar(), clock)
+ledger.apply_split("XYZ", 1, 2, Quote("XYZ", "stock", Decimal("90.00"), None, None, clock(), "manual"))
+print("positions:", [(p["symbol"], str(p["quantity"])) for p in ledger.positions("wheel")])
+ledger.close()
+EOF
+```
+
+   It prints the wheel's positions with the split shares. A `ValueError`
+   naming a contract means an option on the stock is still open: no change was
+   made. Settle it (step 3), or follow the case below.
+5. Start the worker. It prints `started worker (pid N), log ...`.
+
+```bash
+venv/bin/python scripts/ops.py start worker
+```
+
+**If a new option on the stock is already open** (the settling run happened
+before the split could be applied), the split cannot be applied yet. Leave the
+worker running. Repeat the procedure in the evening of that option's expiry
+day, before the next trading day's 09:30 run. Until then the ledger holds the
+shares unsplit and the wheel works on pre-split numbers.
+
+Fewer than 100 shares in a call-phase cycle come only from a reverse split
+applied after settlement, for example 1-for-2 of 100 shares leaves 50. The
+wheel sells such leftover shares (`sell_leftover`) and ends the cycle.
 
 ## Valuation
 Short options are valued at the bid/ask midpoint by the snapshot rules of

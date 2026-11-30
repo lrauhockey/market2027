@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 
 from engine.ledger import Ledger, OrderRequest
+from engine.options import settle_due
 from engine.schedule import slots
 from engine.strategy import StateStore, _decode
 from llm.client import LLMClient
@@ -388,6 +389,58 @@ def test_split_during_the_put_phase_is_followed_by_the_strategy(tmp_path):
     result = s.run("checks", CHECK1)
     assert orders(result) == [(split, "option", "buy", 8, "filled")]
     assert s.state() == {"XYZ": {"started_at": utc_text(OPEN1), "phase": "put"}}
+
+
+EXPIRY_EVENING = datetime(2027, 1, 25, 19, 0, tzinfo=NEW_YORK)  # the put's expiry day, after the close
+
+
+def test_split_refused_again_once_the_settling_run_sells_a_new_option(tmp_path):
+    # Why docs/OPTIONS.md settles by hand: the settling run sells a call on the same stock at once.
+    s = Setup(tmp_path)
+    open_put(s)
+    s.data.set_bars("XYZ", [close_bar(date(2027, 1, 25), "44.00")])
+    s.data.options = {CALL50: ("0.60", "0.70")}
+    assert orders(s.run("checks", SETTLE1)) == [(CALL50, "option", "sell", 4, "filled")]
+    led = s.ledger()
+    try:
+        with pytest.raises(ValueError, match=CALL50):
+            led.apply_split("XYZ", 1, 2, Quote("XYZ", "stock", D("88.00"), None, None, s.clock.now, "fake"))
+    finally:
+        led.close()
+
+
+def test_settling_by_hand_then_splitting_before_the_next_run(tmp_path):
+    # The docs/OPTIONS.md procedure: settle_due with the worker stopped, apply_split, then the next run.
+    s = Setup(tmp_path)
+    open_put(s)
+    s.data.set_bars("XYZ", [close_bar(date(2027, 1, 25), "44.00")])
+    s.clock.now = EXPIRY_EVENING
+    led = s.ledger()
+    try:
+        assert settle_due(led, s.data, W, s.clock()) == {PUT: "assigned"}
+        led.apply_split("XYZ", 1, 2, Quote("XYZ", "stock", D("88.00"), None, None, s.clock.now, "fake"))
+    finally:
+        led.close()
+    assert s.held() == {"XYZ": (D(200), D("18000.00"))}  # 400 shares at 45.00 become 200 at 90.00
+    call = "XYZ270209C00099000"  # target 90.00 x 1.10
+    s.data.options = {call: ("1.20", "1.30")}
+    result = s.run("checks", SETTLE1)
+    assert orders(result) == [(call, "option", "sell", 2, "filled")]
+    assert s.data.bar_calls == [(("XYZ",), "stock", date(2027, 1, 25), date(2027, 1, 25), "raw")]  # by hand only
+
+
+def test_whole_split_before_settlement_misjudges_the_assignment(tmp_path):
+    # docs/OPTIONS.md: a split taking effect after the expiry must wait for settlement, whole ones too.
+    s = Setup(tmp_path)
+    open_put(s)
+    s.data.set_bars("XYZ", [close_bar(date(2027, 1, 25), "44.00")])  # raw close: the 45 put is assigned
+    s.clock.now = EXPIRY_EVENING
+    led = s.ledger()
+    try:
+        led.apply_split("XYZ", 2, 1)
+        assert settle_due(led, s.data, W, s.clock()) == {"XYZ270125P00022500": "expired"}
+    finally:
+        led.close()
 
 
 def test_leftover_shares_are_sold_and_the_cycle_ends(tmp_path):

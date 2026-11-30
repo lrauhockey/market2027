@@ -654,7 +654,7 @@ ledger, settlement and split rules are in `docs/OPTIONS.md`.
   - no option, phase `call`, 100 shares or more: a call is selected at target
     ledger average cost x 1.10 (`CALL_ABOVE`); contracts = floor(shares /
     100), reason `sell_call`;
-  - no option, phase `call`, 1 to 99 shares (only after a split, see
+  - no option, phase `call`, 1 to 99 shares (only after a reverse split, see
     `docs/OPTIONS.md`): the shares are sold, reason `sell_leftover`, and the
     cycle ends at the next run.
 
