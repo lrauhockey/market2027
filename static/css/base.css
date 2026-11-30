@@ -247,6 +247,11 @@ table.data td.error-text {
   white-space: nowrap;
 }
 
+/* A model id: wide enough for the longest configured one (33 characters), still wrapping beyond. */
+table.data td.error-text.model {
+  min-width: calc(33ch + 16px);
+}
+
 /* A time that wraps only between its date and its clock time (spans .nowrap). */
 table.data td.when {
   white-space: normal;

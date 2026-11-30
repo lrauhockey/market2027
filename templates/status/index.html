@@ -162,7 +162,7 @@
 {% for f in m.failures %}
         <tr data-row="model-failure">
           <td class="mono when">{{ when(f.created_at) }} <span class="id">{{ f.competitor_id }}</span></td><td class="mono">{{ f.slot }}</td>
-          <td>{{ f.provider }}</td><td class="mono error-text">{{ f.model }}</td>
+          <td>{{ f.provider }}</td><td class="mono error-text model">{{ f.model }}</td>
           <td><span class="badge badge-danger">{{ f.outcome }}</span></td>
           <td class="error-text wide">{{ f.error or "—" }}</td>
         </tr>
