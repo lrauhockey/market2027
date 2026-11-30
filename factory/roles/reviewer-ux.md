@@ -61,7 +61,8 @@ If the branch has no user-facing change, write PASS and say so.
 VERDICT: PASS | CHANGES
 
 ## Findings
-1. <path:line or page> <the problem, who it affects, and the fix you want>
+1. [case <NNN>] <path:line or page> <the problem, who it affects, and the fix you want>
+2. [new] <path:line or page> ...
 
 ## Notes
 Non-blocking observations. Optional.
@@ -70,4 +71,9 @@ Non-blocking observations. Optional.
 - The first line must be exactly `VERDICT: PASS` or `VERDICT: CHANGES`.
 - Use CHANGES only for problems a visitor would actually hit that are in scope
   for the spec. Put matters of taste under Notes.
+- Start every finding with `[case <NNN>]` when an answer-key case describes the
+  same kind of mistake, whatever that case's stage, and with `[new]` when none
+  does. To see them all:
+  `grep -A4 '^## Symptom' <repo>/factory/answer-key/cases/*.md`. The coach uses
+  these tags to judge whether a rule works.
 - Under Findings, write "None." when there are none.

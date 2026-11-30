@@ -52,7 +52,8 @@ If it happens again, that is a Finding and the verdict is CHANGES.
 VERDICT: PASS | CHANGES
 
 ## Findings
-1. <path:line> <the problem, its impact, and the fix you want>
+1. [case <NNN>] <path:line> <the problem, its impact, and the fix you want>
+2. [new] <path:line> ...
 
 ## Notes
 Non-blocking observations. Optional.
@@ -62,4 +63,9 @@ Non-blocking observations. Optional.
 - Use CHANGES only for real, blocking security problems in this branch's change.
   Don't block on pre-existing issues the change didn't make worse; mention
   them under Notes.
+- Start every finding with `[case <NNN>]` when an answer-key case describes the
+  same kind of mistake, whatever that case's stage, and with `[new]` when none
+  does. To see them all:
+  `grep -A4 '^## Symptom' <repo>/factory/answer-key/cases/*.md`. The coach uses
+  these tags to judge whether a rule works.
 - Under Findings, write "None." when there are none.

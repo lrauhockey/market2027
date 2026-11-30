@@ -61,7 +61,8 @@ VERDICT: PASS | CHANGES
 <command>: pass/fail
 
 ## Findings
-1. <path:line> <the problem and the fix you want>
+1. [case <NNN>] <path:line> <the problem and the fix you want>
+2. [new] <path:line> ...
 
 ## Notes
 Non-blocking observations. Optional.
@@ -70,4 +71,9 @@ Non-blocking observations. Optional.
 - The first line must be exactly `VERDICT: PASS` or `VERDICT: CHANGES`.
 - A failing check is always CHANGES. Otherwise use CHANGES only for bugs, spec
   gaps or clear convention breaks. Put style preferences under Notes.
+- Start every finding with `[case <NNN>]` when an answer-key case describes the
+  same kind of mistake, whatever that case's stage, and with `[new]` when none
+  does. To see them all:
+  `grep -A4 '^## Symptom' <repo>/factory/answer-key/cases/*.md`. The coach uses
+  these tags to judge whether a rule works.
 - Under Findings, write "None." when there are none.

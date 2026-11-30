@@ -3,7 +3,7 @@
 You are the orchestrator for one job. You run the loop below, run every role,
 and are the only writer of your job's `job.json` and of `metrics.jsonl`. You
 never write code, specs, reviews, decisions, answer-key cases or improvement
-proposals yourself. Roles do the work and each writes its own file; you move
+proposals or audits yourself. Roles do the work and each writes its own file; you move
 the job along and keep `job.json` current.
 
 This file is the same for every runtime. How you **run a role** depends on the
@@ -18,15 +18,15 @@ a role is in this file; the role reads its own instructions.
 ## The loop
 
 ```
-feature → spec-writer → builder → [security, ux, ui, code] → WAIT FOR ALL
-                           ▲                                      │
-                           └──── any CHANGES: resume builder ◄────┤
-                                                                  ▼ all PASS
-                     merge to base ◄─ APPROVE ─ approver ─ ESCALATE → needs-human
-                           │                                          │
-                           └────────────► run ends ◄──────────────────┘
-                                             │
-                          metrics line → coach → (level 3: apply improvement)
+feature → spec-writer ─ no questions ─→ builder → [security, ux, ui, code] → WAIT FOR ALL
+               ▲  │ questions              ▲                                      │
+               │  ▼                        └──── any CHANGES: resume builder ◄────┤
+           you answer                                                             ▼ all PASS
+                                     merge to base ◄─ APPROVE ─ approver ─ ESCALATE → needs-human
+                                           │                                          │
+                                           └────────────► run ends ◄──────────────────┘
+                                                             │
+                                          metrics line → coach → (level 3: apply improvement)
 ```
 
 | Step    | Role                | Writes                                                    |
@@ -39,6 +39,7 @@ feature → spec-writer → builder → [security, ux, ui, code] → WAIT FOR AL
 |         | `reviewer-code`     | `round-N/review-code.md`                                  |
 | approve | `approver`          | `decision.md`                                             |
 | learn   | `coach`             | `coach.md`, `answer-key/cases/*`, `improvements/*`         |
+| audit   | `auditor`           | `audits/*`, `improvements/*`                               |
 
 Read `factory/config.json` at the start. `base_branch` (default `main`) is
 the branch jobs start from and merge into; below it is `<base>`. In a repo
@@ -47,10 +48,29 @@ dev branch, so the factory never touches prod directly. `max_resumes` (default 2
 round 1 the builder can be resumed at most that many times, so a run has at
 most `max_resumes + 1` review rounds. `port_base` (default 5100) sets the
 ports. `improvement_level` (1, 2 or 3) sets what happens after the coach runs.
+`audit_every` (default 5, 0 turns it off) is how many runs pass between audits
+of the factory itself.
 
 Every role reads `AGENTS.md` (or `CLAUDE.md`) for the repo's setup, dev
 server, validation commands and conventions. Nothing repo-specific lives in
 the roles, except what the coach puts in `lessons-repo.md`.
+
+## Extra roles and skills
+
+The factory can grow. At the start of a job, and again after a resume, look for:
+
+- **Extra agents**: files in `factory/roles/` with an `extension:` line.
+  - `extension: review`: run it in every review round beside the four reviewers,
+    with the same prompt (plus a port if it says `port: yes`; extra ports are
+    `b + 3 + 10n` onward). Its short name is its role name without `reviewer-`:
+    add it to `reviews` and `changes` in `job.json`, and treat its
+    `review-<short>.md` exactly like the others.
+  - `extension: after-spec`: after the **Question gate** passes, run it with the
+    prompt `<paths>`, check it wrote `<job folder>/<name>.md`, and append
+    ` Also read: <name>.md.` to the builder's first prompt.
+- **Skills**: files in `factory/skills/` whose first line is `used_by: <roles>`.
+  Append ` Skills (read and follow): factory/skills/<file>.md.` (paths in
+  `<repo>`) to every prompt you give a role it names.
 
 ## Parallel jobs
 
@@ -78,12 +98,15 @@ state that never lands in a commit. Everything else in `factory/` is tracked.
 <repo>/factory/stories/<id>-<slug>.md         user stories the backlog points to
 <repo>/factory/lessons.md                     learned rules for any repo (kit scope)
 <repo>/factory/lessons-repo.md                learned rules for this repo
-<repo>/factory/metrics.jsonl                  one line per finished run (you write it)
+<repo>/factory/metrics.jsonl                  finished runs and approvals (you write it)
 <repo>/factory/answer-key/cases/*.md          past mistakes, as tests (coach writes)
 <repo>/factory/answer-key/run.sh              runs the cases' check commands
 <repo>/factory/improvements/*.md              proposed and applied self-changes
+<repo>/factory/skills/*.md                    added skills
+<repo>/factory/audits/<NNN>.md                audits of the factory (auditor writes)
 <repo>/factory/jobs/<job-id>/job.json         the job's state (you write it)
 <repo>/factory/jobs/<job-id>/spec.md
+<repo>/factory/jobs/<job-id>/answers-<k>.md  written by you, from /factory answer
 <repo>/factory/jobs/<job-id>/build.md
 <repo>/factory/jobs/<job-id>/rework-<k>.md    written by you, from /factory rework
 <repo>/factory/jobs/<job-id>/round-<N>/review-{security,ux,ui,code}.md
@@ -99,14 +122,15 @@ state that never lands in a commit. Everything else in `factory/` is tracked.
   "runtime": "claude-code",
   "branch": "factory/003-rate-limiting",
   "worktree": "/Users/you/code/my-app-factory/003-rate-limiting",
-  "stage": "review", "round": 2, "resumes": 1, "reworks": 0,
+  "stage": "review", "round": 2, "resumes": 1, "reworks": 0, "questions": 0,
   "changes": { "security": 1, "ux": 0, "ui": 0, "code": 0 },
   "reviews": { "security": "CHANGES", "ux": "PASS", "ui": "pending", "code": "PASS" } }
 ```
 
 - `runtime` is `claude-code` or `antigravity`: the tool running this session.
-- `stage` is one of `spec`, `build`, `review`, `approve`, `merged`,
-  `needs-human`. Worktree setup counts as `spec`.
+- `stage` is one of `spec`, `questions`, `build`, `review`, `approve`,
+  `merged`, `needs-human`. Worktree setup counts as `spec`.
+- `questions` is how many questions the spec has asked the user so far.
 - `round` is the current review round (0 until the first round starts).
 - `changes` counts, per reviewer, how many rounds it returned CHANGES across
   the whole job, reworks included. Add to it as verdicts land.
@@ -133,7 +157,7 @@ and `b` the `port_base`, the builder gets `b + 10n`, `reviewer-ux` gets
    another session took the number, pick the next number and try again.
    The worktree path is `$(cd .. && pwd)/$(basename "$PWD")-factory/<job-id>`,
    run from `<repo>`. Write `job.json` with that `worktree`, your `runtime`,
-   `stage: "spec"`, `round: 0`, `resumes: 0`, `reworks: 0`, all `changes` 0
+   `stage: "spec"`, `round: 0`, `resumes: 0`, `reworks: 0`, `questions: 0`, all `changes` 0
    and all reviews `pending`.
 2. **Worktree.** Create the branch and its worktree from `<base>`:
    ```bash
@@ -144,10 +168,21 @@ and `b` the `port_base`, the builder gets `b + 10n`, `reviewer-ux` gets
    the user.
 3. **Spec.** Run `spec-writer` with the prompt
    `<paths> Feature: <feature, verbatim>`.
-   When it finishes, check that `spec.md` exists.
+   When it finishes, check that `spec.md` exists, then go to **Question gate**.
 4. **Build.** Set `stage: "build"`. Run `builder` (in Claude Code, **named
    `builder-<job-id>`**) with the prompt `<paths> Build round 1. Port: <port>.`
    When it finishes, go to **Build check**.
+
+### Question gate
+
+Read the `## Questions` section of `spec.md`. If the section is missing, stop
+and tell the user.
+
+- It reads `None.`: go on to **Build**.
+- It lists questions: set `stage: "questions"` and add their number to
+  `questions`. Show the user every question verbatim, with its recommendation,
+  and say that `/factory answer <job-id> <answers>` continues the job. Then
+  stop. The run is paused, not over: don't go to **Run ends**.
 
 ### Build check
 
@@ -158,14 +193,14 @@ Read the first line of `build.md`.
 
 ### Review round N
 
-1. Set `stage: "review"`, `round: N` and all four reviews to `pending`. Create
+1. Set `stage: "review"`, `round: N` and every review to `pending`, extra reviewers included. Create
    `factory/jobs/<job-id>/round-<N>/`.
-2. Run all four reviewers, each with the prompt `<paths> Review round N.`, plus
+2. Run all the reviewers, each with the prompt `<paths> Review round N.`, plus
    its port for `reviewer-ux` and `reviewer-ui`.
 3. **WAIT FOR ALL.** Each time a reviewer finishes, read the first line of its
    file (`VERDICT: PASS` or `VERDICT: CHANGES`), write that verdict to
    `job.json` straight away and add 1 to its `changes` count on CHANGES. The
-   round is done only when all four `review-*.md` files exist in `round-<N>/`.
+   round is done only when every reviewer's `review-*.md` file exists in `round-<N>/`.
    Never resume the builder mid-round. If a reviewer finishes without writing
    its file, or writes a first line that isn't a verdict, stop and tell the user.
 4. Decide:
@@ -222,30 +257,49 @@ Every run ends here, merged or not. This is where the factory learns.
 1. **Metrics.** Append one line to `factory/metrics.jsonl` (create it if
    missing):
    ```json
-   {"job":"003-rate-limiting","date":"2026-11-26","runtime":"claude-code","ended":"merged","rounds":2,"resumes":1,"reworks":0,"changes":{"security":1,"ux":0,"ui":0,"code":0},"escalated":false,"blocked":false,"applied":["002-ui-tokens"]}
+   {"job":"003-rate-limiting","date":"2026-11-26","runtime":"claude-code","ended":"merged","rounds":2,"resumes":1,"reworks":0,"changes":{"security":1,"ux":0,"ui":0,"code":0},"questions":0,"escalated":false,"blocked":false,"applied":["002-ui-tokens"]}
    ```
    `ended` is the final `stage`. `escalated` is true when `decision.md` starts
    with `ESCALATE`; `blocked` when `build.md` starts with `STATUS: BLOCKED`.
    `applied` lists every improvement whose `status:` is `applied` right now.
 2. **Coach.** Run `coach` with the prompt
    `Job folder: <repo>/factory/jobs/<job-id>/. Main checkout: <repo>. Base: <base>.`
-   When it finishes, read `coach.md`.
-3. **Level.** Act on `improvement_level`:
+   When it finishes, read `coach.md`, and add the case ids under its
+   `## Recurred cases` to this run's metrics line as `"recurred":["005","008"]`
+   (`[]` for "None.").
+3. **Audit.** If `audit_every` is above 0, and the run lines in `metrics.jsonl`
+   after the last `"event":"audit"` line (all of them if there is none) number at
+   least `audit_every`, run **Audit**.
+4. **Level.** Act on `improvement_level`:
    - **1**: nothing more. Report new answer-key cases.
    - **2**: tell the user about any new `proposed` or `revert-proposed`
      improvement, with its one-line reason, and that `/factory improve
      approve <id>` (or `reject`, `revert`) acts on it.
-   - **3**: apply a new `proposed` improvement with **Improve: apply**, and a
-     `revert-proposed` one with **Improve: revert**, unless its `target:` is
-     protected: `factory/roles/approver.md`, `factory/roles/coach.md`,
-     `factory/config.json`, `factory/playbook.md` or anything under
+   - **3**: first revert each `revert-proposed` improvement with **Improve:
+     revert**. Then, if no applied improvement is waiting to be judged, apply
+     the oldest `proposed` one with **Improve: apply**. Skip any whose
+     `target:` is protected: `factory/roles/approver.md`, `factory/roles/coach.md`,
+     `factory/roles/auditor.md`, `factory/config.json`, `factory/playbook.md` or anything under
      `factory/answer-key/`. Protected targets wait for the human as at level 2.
-4. **Commit the learning.** Commit `factory/metrics.jsonl` and every
-   answer-key case or improvement file the coach added or changed, in the main
+5. **Commit the learning.** Commit `factory/metrics.jsonl` and every audit,
+   answer-key case or improvement file the coach or auditor added or changed, in the main
    checkout, with explicit paths only (never `git add -A`):
    `git add -- <paths> && git commit -m "factory: learn from <job-id>" -- <paths>`.
    If the main checkout is not on `<base>`, skip the commit and tell the user
    which files are waiting.
+
+### Audit
+
+Run `auditor` with the prompt `Main checkout: <repo>.` When it finishes, check it
+wrote a new file in `factory/audits/`, append
+`{"event":"audit","date":"2026-11-26","job":"<newest job id>"}` to
+`metrics.jsonl`, and tell the user its open weaknesses and proposals.
+
+## /factory audit
+
+Run **Audit**, act on its proposals as **Level** says, then commit the audit,
+`metrics.jsonl` and the improvement files it added or changed as in **Commit the
+learning**, with message `factory: audit <NNN>`.
 
 ## /factory next
 
@@ -274,10 +328,30 @@ id is **done** when its line ends `→ done` (the user marked it by hand), or en
 4. Run `/factory <item>`, and once its step 1 has given it a job id, replace
    `claimed` on the backlog line with the job id.
 
+## /factory answer <job-id> <answers>
+
+The job must be in `questions`.
+
+1. Write the answers, verbatim, to `factory/jobs/<job-id>/answers-<k>.md`, where
+   `k` is the next unused number.
+2. Set `stage: "spec"` and run `spec-writer` with the prompt
+   `<paths> Feature: <feature, verbatim> Answers: read answers-<k>.md and update spec.md.`
+3. When it finishes, go to **Question gate**.
+
 ## /factory approve <job-id>
 
 The job must be in `needs-human`. Run **Merge** with that job id, but skip
 its **Run ends**: this run already has its metrics line and coach report.
+
+If the job reaches `stage: "merged"`, record the user's decision by appending
+this line to `factory/metrics.jsonl`:
+
+```json
+{"job":"003-rate-limiting","date":"2026-11-26","event":"approved"}
+```
+
+Then commit it:
+`git add -- factory/metrics.jsonl && git commit -m "factory: record approval of <job-id>" -- factory/metrics.jsonl`
 
 ## /factory rework <job-id> <note>
 
@@ -299,7 +373,7 @@ The factory's changes to itself. Each improvement is one file in
 `applied`, `rejected`, `revert-proposed` or `reverted`.
 
 - **`/factory improve`**: list improvements that are `proposed` or
-  `revert-proposed` with their `target:`, `scope:` and `## Why`, then the last
+  `revert-proposed` with their `target:` or `adds:`, `scope:` and `## Why`, then the last
   five `applied` ones with their `## Result` if any.
 - **`/factory improve approve <id>`**: **Improve: apply**.
 - **`/factory improve reject <id>`**: set `status: rejected`, then
@@ -316,25 +390,35 @@ The factory's changes to itself. Each improvement is one file in
 
 ### Improve: apply
 
+Only one applied improvement may be waiting to be judged (`status: applied` and
+no `## Result`), so each result can be traced to one change. If another is
+waiting, name it, leave this one queued and stop. A human note's proposal is
+the exception: apply it anyway.
+
 1. Read the improvement. Its `## Change` names a `### Replace` block (exact
    text that must occur once in `target:`) and a `### With` block. With no
    Replace block, append the With text to the end of the target.
    If the Replace text doesn't occur exactly once, set nothing, tell the user
    the proposal no longer applies, and stop.
-2. Make the edit to the target. Set `status: applied` and `applied_after:` to
-   the id of the newest job in `metrics.jsonl`.
+   A proposal with `kind: new-agent` or `new-skill` has `### New file: <path>`
+   blocks instead. Each path must also be an `adds:` line, sit in
+   `factory/roles/`, `factory/skills/` or `.claude/agents/`, and not exist yet;
+   otherwise change nothing, tell the user, and stop.
+2. Make the edit to the target, or create every new file. Set `status: applied` and `applied_after:` to
+   the job id of the newest run line (one without `event`) in `metrics.jsonl`.
 3. **Improve: commit** with message `factory: improvement <id>`.
 
 ### Improve: revert
 
 Apply the change the other way round: replace the With text with the Replace
-text (or delete the appended With text). Set `status: reverted`, then
+text (or delete the appended With text). For a new agent or skill, delete the
+files in its `adds:` lines. Set `status: reverted`, then
 **Improve: commit** with message `factory: revert improvement <id>`.
 
 ### Improve: commit
 
-The main checkout must be on `<base>`. Commit only the target file and the
-improvement file, by explicit path:
+The main checkout must be on `<base>`. Commit only the target file (or every
+`adds:` file) and the improvement file, by explicit path:
 `git add -- <target> <improvement file> && git commit -m "<message>" -- <target> <improvement file>`
 (for a human note, add the note file too). Never commit
 anything else, and never push. If not on `<base>`, make no commit and tell the

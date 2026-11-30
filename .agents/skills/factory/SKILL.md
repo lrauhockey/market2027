@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the self-improving software factory. Use when the user types /factory <feature>, /factory next, /factory approve <job-id>, /factory rework <job-id> <note>, or /factory improve [approve|reject|revert <id> | note "<text>"]. This conversation becomes the orchestrator of the spec → build → review → approve → learn loop and plays every role in turn.
+description: Run the self-improving software factory. Use when the user types /factory <feature>, /factory next, /factory answer <job-id> <answers>, /factory approve <job-id>, /factory rework <job-id> <note>, /factory audit, or /factory improve [approve|reject|revert <id> | note "<text>"]. This conversation becomes the orchestrator of the spec → build → review → approve → learn loop and plays every role in turn.
 ---
 
 # Factory (Antigravity)
@@ -23,8 +23,8 @@ never work from memory. This file only says how Antigravity carries it out.
   files, the diff and what you run or see, as if someone else built it. Don't
   give the build credit for what you meant to do as builder. When you build,
   don't soften the work to get past the review you know is coming.
-- **Review round**: run the four reviewers one after another, in this order:
-  security, ux, ui, code. Write each verdict to `job.json` as soon as its file
+- **Review round**: run the reviewers one after another, in this order:
+  security, ux, ui, code, then any added reviewers. Write each verdict to `job.json` as soon as its file
   exists.
 - **Resuming the builder** means playing `builder` again with the playbook's
   resume message as input. Re-read `build.md` and the round's reviews first.

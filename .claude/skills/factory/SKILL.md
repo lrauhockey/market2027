@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the self-improving software factory. Use when the user types /factory <feature>, /factory next, /factory approve <job-id>, /factory rework <job-id> <note>, or /factory improve [approve|reject|revert <id> | note "<text>"]. The session that runs it becomes the orchestrator of the spec → build → review → approve → learn loop.
+description: Run the self-improving software factory. Use when the user types /factory <feature>, /factory next, /factory answer <job-id> <answers>, /factory approve <job-id>, /factory rework <job-id> <note>, /factory audit, or /factory improve [approve|reject|revert <id> | note "<text>"]. The session that runs it becomes the orchestrator of the spec → build → review → approve → learn loop.
 ---
 
 # Factory (Claude Code)
@@ -16,7 +16,10 @@ never work from memory. This file only says how Claude Code carries it out.
 - **Builder**: spawn it with the name `builder-<job-id>`. To resume it after a
   review round, send the playbook's resume message with `SendMessage` to
   `builder-<job-id>`. For a rework, spawn a fresh one with the same name.
-- **Review round**: spawn all four reviewers **in one message**, so they run in
-  parallel, then wait for all four.
+- **Added agents**: if there is no subagent with a role's name yet (it was added
+  during this session), spawn a general-purpose one and tell it to read and
+  follow `factory/roles/<role>.md`.
+- **Review round**: spawn all reviewers **in one message**, so they run in
+  parallel, then wait for all of them.
 - **Coach**: spawn `coach` once per run, at **Run ends**, after the metrics
   line is written.

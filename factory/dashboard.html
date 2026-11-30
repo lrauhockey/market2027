@@ -72,7 +72,7 @@
 
   /* Board */
   .board {
-    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px;
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px;
     padding: 20px 32px 40px; align-items: start;
   }
   .col { min-width: 0; }
@@ -80,7 +80,7 @@
     display: flex; align-items: center; gap: 8px; padding: 0 2px 10px;
     border-bottom: 1px solid var(--line); margin-bottom: 12px; position: relative;
   }
-  .col-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+  .col-head h2 { white-space: nowrap; margin: 0; font-size: 13px; font-weight: 600; }
   .col-head .who { font-size: 11px; color: var(--faint); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .col-head .count {
     margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted);
@@ -230,6 +230,7 @@
   .panel h2 .who { font-size: 11px; color: var(--faint); font-family: var(--mono); font-weight: 400; }
   .stats { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 12px; }
   .stat .n { font-family: var(--mono); font-size: 20px; font-weight: 600; }
+  .stat[data-doc] { cursor: pointer; }
   .stat .l { font-size: 11px; color: var(--muted); }
   .rows { width: 100%; border-collapse: collapse; font-size: 12px; }
   .rows th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 8px 6px 0; }
@@ -283,7 +284,7 @@
 <main class="board" id="board"></main>
 <section class="learn" aria-label="Learning">
   <div class="panel">
-    <h2>Improvements <span class="who">coach · one change at a time</span></h2>
+    <h2>Improvements <span class="who">coach · one on trial at a time</span></h2>
     <div id="improvements"><div class="empty">—</div></div>
   </div>
   <div class="panel">
@@ -297,8 +298,10 @@
   <span>/factory next</span>
   <span>/factory approve &lt;job-id&gt;</span>
   <span>/factory rework &lt;job-id&gt; &lt;note&gt;</span>
+  <span>/factory answer &lt;job-id&gt; …</span>
   <span>/factory improve [approve|reject|revert &lt;id&gt;]</span>
   <span>/factory improve note "…"</span>
+  <span>/factory audit</span>
 </footer>
 
 <div id="overlay">
@@ -321,6 +324,7 @@
 const POLL_MS = 2000
 const STAGES = [
   { key: 'spec', label: 'Spec', who: 'spec-writer · opus' },
+  { key: 'questions', label: 'Questions', who: 'your answers', cls: 'human' },
   { key: 'build', label: 'Build', who: 'builder · opus' },
   { key: 'review', label: 'Review', who: 'sec · ux · ui · code' },
   { key: 'approve', label: 'Approve', who: 'approver · opus' },
@@ -329,6 +333,10 @@ const STAGES = [
 ]
 const LIVE = new Set(['spec', 'build', 'review', 'approve'])
 const REVIEWERS = [['security', 'sec'], ['ux', 'ux'], ['ui', 'ui'], ['code', 'code']]
+
+// The core reviewers, plus any the factory has added to this job.
+const reviewersOf = (job) => [...REVIEWERS, ...Object.keys(job.reviews || {})
+  .filter((k) => !REVIEWERS.some(([core]) => core === k)).map((k) => [k, k])]
 
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
@@ -361,7 +369,7 @@ async function pastRounds(job) {
     const key = `${job.id}/${n}`
     if (!roundCache.has(key)) {
       const verdicts = {}
-      await Promise.all(REVIEWERS.map(async ([k]) => {
+      await Promise.all(reviewersOf(job).map(async ([k]) => {
         try {
           verdicts[k] = verdictOf(await fetchText(`jobs/${job.id}/round-${n}/review-${k}.md`))
         } catch {
@@ -380,8 +388,8 @@ async function pastRounds(job) {
   return rounds
 }
 
-function chips(n, verdicts, waiting) {
-  const cells = REVIEWERS.map(([k, short]) => {
+function chips(job, n, verdicts, waiting) {
+  const cells = reviewersOf(job).map(([k, short]) => {
     const v = verdicts[k]
     const cls = v === 'PASS' || v === 'CHANGES' ? v : v === 'pending' ? (waiting ? 'wait' : '') : 'bad'
     const label = v === 'missing' || v === 'invalid' ? `${short}?` : short
@@ -392,9 +400,10 @@ function chips(n, verdicts, waiting) {
 
 function card(job, past) {
   const live = LIVE.has(job.stage)
-  const human = job.stage === 'needs-human'
-  const rows = past.map((v, i) => chips(i + 1, v, false))
-  if (job.round > 0) rows.push(chips(job.round, job.reviews, job.stage === 'review'))
+  const asking = job.stage === 'questions'
+  const human = asking || job.stage === 'needs-human'
+  const rows = past.map((v, i) => chips(job, i + 1, v, false))
+  if (job.round > 0) rows.push(chips(job, job.round, job.reviews, job.stage === 'review'))
   const [num, ...slug] = job.id.split('-')
   return `
     <button class="card ${live ? 'live' : ''} ${human ? 'human' : ''} ${job.stage === 'merged' ? 'merged' : ''}"
@@ -407,7 +416,8 @@ function card(job, past) {
       <p class="feature">${esc(job.feature)}</p>
       <div class="branch">${esc(job.branch)}</div>
       ${rows.length ? `<div class="rounds">${rows.join('')}</div>` : ''}
-      ${human ? `<div class="hint">/factory approve ${esc(job.id)}<br>/factory rework ${esc(job.id)} …</div>` : ''}
+      ${asking ? `<div class="hint">/factory answer ${esc(job.id)} …</div>`
+        : human ? `<div class="hint">/factory approve ${esc(job.id)}<br>/factory rework ${esc(job.id)} …</div>` : ''}
     </button>`
 }
 
@@ -489,14 +499,18 @@ async function renderLearning() {
     const text = await fetchText(`improvements/${f}`)
     const why = (text.split('## Why')[1] || '').trim().split('\n\n')[0].replace(/\n/g, ' ')
     const result = (text.split('## Result')[1] || '').trim().split('\n')[0]
-    return { f, status: header(text, 'status'), target: header(text, 'target'),
+    return { f, status: header(text, 'status'), target: header(text, 'target') || header(text, 'adds'),
              scope: header(text, 'scope'), why, result }
   }))
   const cases = await mdFiles('answer-key/cases/')
   let runs = []
   try {
     runs = (await fetchText('metrics.jsonl')).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      .filter((r) => !r.event)
   } catch { runs = [] }
+  const audit = (await mdFiles('audits/')).pop()
+  let weaknesses = 'not audited'
+  if (audit) weaknesses = header(await fetchText(`audits/${audit}`), 'weaknesses') || '?'
   let level = ''
   try { level = JSON.parse(await fetchText('config.json')).improvement_level } catch {}
 
@@ -515,12 +529,13 @@ async function renderLearning() {
   const last = runs.slice(-10)
   const avg = (xs) => xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : '–'
   const stats = [
+    [weaknesses, 'open weaknesses', audit && `audits/${audit}`],
     [cases.length, 'answer-key cases'],
     [runs.length, 'runs'],
     [avg(last.map((r) => r.rounds || 0)), 'avg rounds (last 10)'],
     [open.length, 'awaiting you'],
     [applied.length, 'applied'],
-  ].map(([n, l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('')
+  ].map(([n, l, doc]) => `<div class="stat" ${doc ? `data-doc="${esc(doc)}"` : ''}><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('')
   const changes = (r) => Object.values(r.changes || {}).reduce((a, b) => a + b, 0)
   const runsHtml = last.length ? `<table class="rows">
     <tr><th>Job</th><th>Tool</th><th>Ended</th><th>Rounds</th><th>Changes</th></tr>
