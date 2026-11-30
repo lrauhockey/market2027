@@ -9,7 +9,40 @@
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% set w = page.worker %}
-<div class="card worker">
+{% set hl = page.health %}
+<div class="tiles health">
+  <a class="card tile tile-{{ hl.worker.tone }}" href="#worker" data-tile="worker">
+    <p class="tile-title">Worker</p>
+    <p class="tile-value">{% if w.state == "running" %}Worker running{% elif w.state == "not_responding" %}Worker not responding{% else %}Worker stopped{% endif %}</p>
+  </a>
+{% set sn = hl.snapshots %}
+  <a class="card tile tile-{{ sn.tone }}" href="#runs" data-tile="snapshots">
+    <p class="tile-title">Snapshots</p>
+    <p class="tile-value">{% if sn.overdue %}Overdue <span class="mono nowrap">{{ sn.overdue|et }}</span>{% elif sn.latest %}<span class="mono nowrap">{{ sn.latest.at|et }}</span> {{ sn.latest.status }}{% else %}No snapshot yet{% endif %}</p>
+  </a>
+{% set rn = hl.runs %}
+  <a class="card tile tile-{{ rn.tone }}" href="#errors" data-tile="runs">
+    <p class="tile-title">Runs (24 h)</p>
+    <p class="tile-value">{% if not rn.table %}No runs yet{% else %}<span class="mono">{{ rn.failed|int }}</span> error or interrupted · <span class="mono">{{ rn.missed|int }}</span> missed{% endif %}</p>
+  </a>
+{% set bk = page.backups %}
+  <a class="card tile tile-{{ hl.backups.tone }}" href="#backups" data-tile="backups">
+    <p class="tile-title">Backups</p>
+    <p class="tile-value">{% if bk.error %}Backup error{% elif bk.overdue %}Backup overdue{% elif bk.at %}<span class="mono nowrap">{{ bk.at|et }}</span>{% else %}No backup yet{% endif %}</p>
+  </a>
+{% set da = hl.data %}
+  <a class="card tile tile-{{ da.tone }}" href="#data-failures" data-tile="data">
+    <p class="tile-title">Data failures (24 h)</p>
+    <p class="tile-value"><span class="mono">{{ da.orders|int }}</span> orders · <span class="mono">{{ da.snapshots|int }}</span> snapshots</p>
+  </a>
+{% set mo = hl.models %}
+  <a class="card tile tile-{{ mo.tone }}" href="#model-failures" data-tile="models">
+    <p class="tile-title">Model failures (24 h)</p>
+    <p class="tile-value">{% if not mo.table %}No model calls yet{% else %}<span class="mono">{{ mo.failed|int }}</span> failed of <span class="mono">{{ mo.calls|int }}</span> calls{% endif %}</p>
+  </a>
+</div>
+
+<div class="card worker" id="worker">
   <h2>Worker</h2>
 {% if w.state == "running" %}
   <p class="line"><span class="badge badge-success">Worker running</span> pid <span class="mono" data-col="pid">{{ w.pid }}</span>, last heartbeat <span class="mono nowrap" data-col="heartbeat">{{ w.at|et }}</span></p>
@@ -22,7 +55,7 @@
 </div>
 
 {% set v = page.valuations %}
-<div class="card runs">
+<div class="card runs" id="runs">
   <h2>Runs</h2>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Runs by competitor table">
     <table class="data">
@@ -51,8 +84,50 @@
   <p class="line">Latest valuation snapshot: {% if v.latest %}<span class="mono nowrap" data-col="latest_valuation">{{ v.latest.at|et }}</span> <span class="badge badge-{{ badges.get(v.latest.status, 'muted') }}">{{ v.latest.status }}</span>{% else %}<span class="muted">No snapshot yet</span>{% endif %}</p>
 </div>
 
+{% set tl = page.timeline %}
+{% set marks = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
+<div class="card timeline" id="timeline">
+  <h2>Run timeline (7 days)</h2>
+{% if tl.count %}
+  <div class="lanes">
+{% for lane in tl.lanes %}
+    <div class="lane" data-lane="{{ lane.competitor_id }}">
+      <span class="lane-name">{{ lane.name }} <span class="secondary mono id">{{ lane.competitor_id }}</span></span>
+      <div class="lane-track">
+{% for t in tl.ticks %}
+        <span class="day-line" style="left: {{ t.left }}%"></span>
+{% endfor %}
+        <span class="now-line"></span>
+{% for m in lane.marks %}
+        <svg class="run-mark mark-{{ marks.get(m.status, 'muted') }}{% if m.dry_run %} hollow{% endif %}" style="left: {{ m.left }}%" viewBox="0 0 10 10" data-status="{{ m.status }}"><title>{{ m.title }}</title><circle cx="5" cy="5" r="3.5"/></svg>
+{% endfor %}
+      </div>
+    </div>
+{% endfor %}
+    <div class="lane lane-axis" aria-hidden="true">
+      <span></span>
+      <div class="lane-ticks mono">
+{% for t in tl.ticks %}
+        <span style="left: {{ t.left }}%">{{ t.label }}</span>
+{% endfor %}
+        <span class="now-label">now</span>
+      </div>
+    </div>
+  </div>
+  <p class="line run-legend">
+    <span><svg class="key-mark mark-success" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5"/></svg> ok</span>
+    <span><svg class="key-mark mark-danger" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5"/></svg> error</span>
+    <span><svg class="key-mark mark-warning" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5"/></svg> missed or interrupted</span>
+    <span><svg class="key-mark mark-info" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5"/></svg> running</span>
+    <span><svg class="key-mark mark-muted hollow" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5"/></svg> dry run (hollow)</span>
+  </p>
+{% else %}
+  <p class="muted">No runs in the last 7 days</p>
+{% endif %}
+</div>
+
 {% set b = page.backups %}
-<div class="card backups">
+<div class="card backups" id="backups">
   <h2>Backups</h2>
 {% if b.error %}
   <p class="error-line">{{ b.error }}</p>
@@ -67,7 +142,7 @@
 {% endif %}
 </div>
 
-<div class="card errors-card">
+<div class="card errors-card" id="errors">
   <h2>Errors</h2>
 {% if page.errors %}
   <div class="table-wrap" tabindex="0" role="region" aria-label="Run errors table">
@@ -90,7 +165,7 @@
 </div>
 
 {% set d = page.data %}
-<div class="card data-failures">
+<div class="card data-failures" id="data-failures">
   <h2>Data failures</h2>
   <dl class="measures">
     <div><dt>missing_quote orders</dt><dd class="mono" data-col="missing_quote">{{ d.counts.missing_quote|int }}</dd></div>
@@ -137,7 +212,7 @@
 </div>
 
 {% set m = page.models %}
-<div class="card model-failures">
+<div class="card model-failures" id="model-failures">
   <h2>Model failures</h2>
 {% if m.slots %}
   <div class="table-wrap" tabindex="0" role="region" aria-label="Model calls by slot table">
