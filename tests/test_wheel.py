@@ -479,6 +479,30 @@ def test_split_before_the_expiry_settled_by_hand_on_pre_split_terms(tmp_path):
     assert orders(result) == [("XYZ270209P00029000", "option", "sell", 6, "filled")]  # floor(20,000 / 2,900)
 
 
+def test_whole_split_to_a_strike_that_does_not_divide_settled_by_hand_on_pre_split_terms(tmp_path):
+    # docs/OPTIONS.md: a refused whole forward split takes step 3b with NUMERATOR = k, DENOMINATOR = 1.
+    s = Setup(tmp_path)
+    open_put(s)
+    s.clock.now = EXPIRY_EVENING
+    led = s.ledger()
+    try:
+        with pytest.raises(ValueError, match="not a multiple of 0.001"):  # 45 / 7 = 6.428571...
+            led.apply_split("XYZ", 7, 1)
+    finally:
+        led.close()
+    assert s.held() == {PUT: (D(-4), D("-320.00"))}
+    s.data.set_bars("XYZ", [close_bar(date(2027, 1, 25), "7.00")])
+    led = s.ledger()
+    try:
+        close = s.data.daily_bars(["XYZ"], "stock", date(2027, 1, 25), date(2027, 1, 25), adjustment="raw")["XYZ"][0].close
+        assert led.settle_option(W, PUT, close * 7 / 1) == "expired"  # 49.00 pre-split, above the 45 strike
+        led.apply_split("XYZ", 7, 1, Quote("XYZ", "stock", D("7.00"), None, None, s.clock.now, "fake"))
+    finally:
+        led.close()
+    assert s.held() == {}
+    assert (s.cash(), s.reserved()) == (D("100320.00"), 0)
+
+
 def test_leftover_shares_are_sold_and_the_cycle_ends(tmp_path):
     s = Setup(tmp_path)
     s.clock.now = CHECK1

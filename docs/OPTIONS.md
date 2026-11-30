@@ -163,7 +163,8 @@ the shares:
   collateral and coverage are unchanged too (the shares become 100n x k). One
   journal row per contract, kind `split`, amount 0, for example `split 2-for-1:
   XYZ270125P00045000 x4 -> XYZ270125P00022500 x8`. If K / k is not a multiple
-  of 0.001 it raises `ValueError` and changes nothing.
+  of 0.001 it raises `ValueError` and changes nothing; apply such a split as
+  the table below says for a refused split.
 - **Any other ratio** (3-for-2, any reverse split) while an option on `symbol`
   is open raises `ValueError` naming the competitor and the contract, and
   changes nothing, shares included. Such splits are rare for $20 to $150 large
@@ -197,35 +198,45 @@ In the table, E is the held option's expiry day, N is the first trading day
 after E, and S is the split's effective date (the first session at post-split
 prices). The runner settles at the wheel's 09:30 `checks` run on N. That same
 run can at once sell a new option on the stock (`sell_put` after a worthless
-expiry, `sell_call` after an assignment), and a non-whole split is then
+expiry, `sell_call` after an assignment), and a refused split (below) is then
 refused again. So every case that settles by hand does it with the worker
 stopped, in the evening of E (after 16:00 New York), before the 09:30 run on
 N. A slot the stopped worker misses by 15 minutes or more is recorded `missed`
 and never replayed (`docs/RUNNER.md`), so do not wait for the morning.
 
+A split is **adjustable** when it is a whole forward split (k = numerator /
+denominator) and the strike / k of every contract held on the stock is a
+multiple of 0.001. `apply_split` refuses every other split while an option on
+the stock is held: any non-whole ratio, and a whole forward split that would
+give a strike such as 50 / 3 = 16.666... In the table, every split that is
+not adjustable is **refused**.
+
 | Split | Effective date | What to do |
 | --- | --- | --- |
 | Any, no option held on the stock | any | Step 4 alone, on S, before 09:30. |
-| Whole forward | S on or before E | Step 4 alone, on S, before 09:30. The option is adjusted, and settlement on E is right. |
+| Adjustable | S on or before E | Step 4 alone, on S, before 09:30. The option is adjusted, and settlement on E is right. |
 | Any | S = N | Evening of E: steps 1, 2, 3, 4, 5. The raw close of E is pre-split, as is the strike. |
-| Not whole | S on or before E | Evening of E: steps 1, 2, 3b, 4, 5. Step 3b settles on pre-split terms. Until then the ledger holds the shares unsplit, for every competitor. |
+| Refused | S on or before E | Evening of E: steps 1, 2, 3b, 4, 5. Step 3b settles on pre-split terms; for a refused whole forward split use NUMERATOR = k and DENOMINATOR = 1. Until then the ledger holds the shares unsplit, for every competitor. |
 | Any | S after N | Nothing for this option: the runner settles it correctly on N. Do not apply the split before S. Then choose the row again (see below). |
 
 An option is held from its sale until it settles, so an expired option that
-has not settled yet is still held. When S is after N, the run on N, or any
-later run before S, can sell a new option on the stock. That option has
-pre-split terms. Choose its row again with its own E and N:
-- S on or before its E: the whole forward or the not whole row;
+has not settled yet is still held. Choose the row again whenever the held
+option changes: when S is after N, the run on N, or any later run before S,
+can sell a new option on the stock, and a buy-back at half the premium before
+E can be followed by a new sale. A new option sold before S has pre-split
+terms. Choose its row with its own E and N:
+- S on or before its E: the adjustable or the refused row;
 - S = its N: the S = N row;
 - S after its N: this row again, and the runner settles it correctly.
 
 When no option on the stock is held on S, follow the first row.
 
 If the worker was not stopped and the runner settled an option after a
-non-whole split that took effect on or before its expiry day, see the
-paragraph above: it cannot be corrected with these commands. The same holds
-when the runner then sold a new option at post-split prices against unsplit
-shares. Do not apply the split a second time to shares that were assigned at a
+refused split (non-whole, or whole forward with a strike that does not
+divide) that took effect on or before its expiry day, see the paragraph
+above: it cannot be corrected with these commands. The same holds when the
+runner then sold a new option at post-split prices against unsplit shares. Do
+not apply the split a second time to shares that were assigned at a
 post-split strike: leave the case to the owner.
 
 The commands use the active season (`SEASON` in `.env`). The examples use XYZ,
@@ -282,12 +293,13 @@ EOF
    - Before the expiry day's 16:00 close nothing is due: `settled: {}` with no
      warning. Wait for the close.
 
-3b. (A non-whole split effective on or before E only.) Settle each of the
+3b. (A refused split effective on or before E only.) Settle each of the
    wheel's options on the stock that expired on E, one at a time, on
    pre-split terms. The command reads the raw close of E and converts it to
    pre-split terms (close x numerator / denominator: 32.00 x 3 / 2 = 48.00).
    Then it settles with `Ledger.settle_option`. Change the contract and the
-   ratio.
+   ratio; for a refused whole forward split of k-for-1, NUMERATOR is k and
+   DENOMINATOR is 1.
 
 ```bash
 venv/bin/python - <<'EOF'
