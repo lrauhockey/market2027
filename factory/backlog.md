@@ -28,4 +28,4 @@ with its job id. The plan is in `docs/PLAN.md`.
 - [x] S13 Wheel strategy and options (story: factory/stories/S13-wheel.md; after: S04, S07) → 016-wheel-strategy-options
 
 ## M3: dry run and season (2026-12-21 to 12-31)
-- [ ] S16 Operations and season launch (story: factory/stories/S16-operations.md; after: S06, S09, S10, S11, S12, S13, S15)
+- [x] S16 Operations and season launch (story: factory/stories/S16-operations.md; after: S06, S09, S10, S11, S12, S13, S15) → 017-operations-season-launch
