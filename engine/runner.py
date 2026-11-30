@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from engine import ledger
+from engine import ledger, options
 from engine.ledger import Ledger, OrderRequest, connect
 from engine.schedule import slots
 from engine.strategy import (
@@ -142,14 +142,18 @@ def validate_orders(result):
         if (order.quantity is None) == (order.notional is None):
             raise ValueError(f"{where} must give exactly one of quantity and notional")
         if order.notional is not None:
+            if order.asset_class == "option":
+                raise ValueError(f"{where} option orders give a quantity of contracts, not a notional")
             _check_amount(f"{where} notional", order.notional)
             ledger._to_cents(order.notional)
             continue
         quantity = order.quantity
         _check_amount(f"{where} quantity", quantity)
         quantity = Decimal(quantity)
-        if order.asset_class == "stock" and quantity != quantity.to_integral_value():
-            raise ValueError(f"{where} stock quantity {quantity} is not whole")
+        if order.asset_class in ("stock", "option") and quantity != quantity.to_integral_value():
+            raise ValueError(f"{where} {order.asset_class} quantity {quantity} is not whole")
+        if order.asset_class == "option" and options.parse_contract(order.symbol) is None:
+            raise ValueError(f"{where} symbol {order.symbol!r} is not an OCC option symbol")
         if order.asset_class == "crypto" and quantity % ledger.CRYPTO_STEP != 0:
             raise ValueError(f"{where} crypto quantity {quantity} is not a multiple of {ledger.CRYPTO_STEP}")
     return tuple(result)
@@ -325,6 +329,8 @@ class Runner:
         client = None
         try:
             client = None if self.llm is None else self.llm()
+            if not dry_run:  # expired short options settle before the strategy sees the ledger
+                options.settle_due(led, self.market_data, competitor_id, self._now())
             with closing(connect(self.db_path)) as conn:
                 state = StateStore(conn, competitor_id, self.clock)
                 context = RunContext(

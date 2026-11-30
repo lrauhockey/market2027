@@ -161,6 +161,15 @@ table.data td.name {
   min-width: 190px;
 }
 
+table.data td.wrap,
+table.data td.wrap .badge {
+  white-space: normal;
+}
+
+table.data td.started {
+  min-width: calc(10ch + 16px);
+}
+
 table.data th.num,
 table.data td.num {
   text-align: right;
@@ -222,7 +231,8 @@ table.data td.error-text {
   font-weight: 600;
 }
 
-.measures + .table-wrap {
+.measures + .table-wrap,
+.measures + p {
   margin-top: 16px;
 }
 

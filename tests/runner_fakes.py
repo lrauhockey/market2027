@@ -62,7 +62,7 @@ class Market:
             raise MarketDataError("quotes down")
         return {s: self.quotes[(s, asset_class)] for s in symbols if (s, asset_class) in self.quotes}
 
-    def daily_bars(self, symbols, asset_class, start, end):
+    def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
         self.bar_calls.append((tuple(symbols), asset_class, start, end))
         if "bars" in self.failing:
             raise MarketDataError("bars down")

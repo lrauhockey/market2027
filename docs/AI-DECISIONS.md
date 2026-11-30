@@ -1,7 +1,7 @@
 # AI decisions
 
-How an AI strategy's model reply becomes orders, and the AI crypto, AI stock and
-trailing stop strategies. The checks live in `engine/decisions.py` (no Flask imports, not
+How an AI strategy's model reply becomes orders, and the AI crypto, AI stock,
+trailing stop, congress mirror and wheel strategies. The checks live in `engine/decisions.py` (no Flask imports, not
 crypto-specific, so both strategies use them). Runner details are in `docs/RUNNER.md`.
 
 ## Reply format
@@ -569,3 +569,132 @@ add and exit. Data comes from `marketdata/congress/` (`docs/CONGRESS-DATA.md`).
   (`scripts/run_strategy.py congress --dry-run ...`) are dry runs: a dry `pick`
   or `mirror` may import into the congress store and call the model, and no
   state is saved, so the filings it saw are still new to the next real run.
+
+## Wheel strategy
+`strategies/wheel/` (`Wheel`), registered in `strategies/__init__.py` as
+`wheel` (PLAN section 4, "Wheel"). The model only picks the stock of a new
+cycle; fixed rules choose every contract, size and buy-back. The options
+ledger, settlement and split rules are in `docs/OPTIONS.md`.
+
+- **Competitor and slot**: `wheel` (market `options`), model slot `picker`
+  (`config/models.toml`, Claude, D7). The slot has no backup, so an invalid
+  reply means exactly two attempts.
+- **Universe and eligibility**: `config/universe/sp500.txt` in file order
+  (the repo's large-cap list). A symbol is eligible when its stock quote is
+  usable and fresh by the ledger's stock rule (`decisions.fresh_symbols`,
+  judged with the clock read after the fetch), its price is from $20 to $150
+  inclusive (`PRICE_MIN`, `PRICE_MAX`), and it is not in a cycle.
+- **Schedules**: `open`, `weekly("open", time(9, 40))`: the first trading day
+  of each ISO week at 09:40 New York. `checks`, `market_interval("checks",
+  5)`: 09:30, 09:35, ..., 15:55 on a full day.
+- **Sizes** (constants at the top of `strategies/wheel/__init__.py`): 5 cycles
+  at most (`SLOTS`); a slot is 20% of `account.starting_cash()` rounded down
+  to cents (`SLOT`, $20,000). Contracts = floor(slot / (strike x 100)); the
+  count is never shrunk to fit the cash. Asset classes `option` and `stock`
+  only. Season values come only from the account view: `starting_cash()`,
+  `reserved_cash()`, `stale_quote_seconds("stock")` and
+  `stale_quote_seconds("option")`.
+- **State** (`context.state`): only `cycles`, `{underlying: {"started_at":
+  <UTC ISO of the opening run's slot>, "phase": "put" | "call"}}`. The
+  contract, contracts, strike, premium, shares and cost are read from the
+  ledger on every run, so a settlement or a split needs no state change. Each
+  run first reconciles: a cycle whose underlying's stock is held gets phase
+  `call`; a `call` cycle holding neither shares nor an option on its
+  underlying was called away and is dropped, freeing its slot.
+- **`open` run**: reconciles; with 5 cycles reports `no_free_slot` (no model or
+  market data call). Free cash = `cash() - reserved_cash()`. One
+  `latest_quotes` call for the universe; with no eligible symbol it reports
+  `no_candidates` (no model call). With no LLM client the run is `error`.
+  Otherwise it asks `picker`. The model call can take minutes, so the pick's
+  stock quote is then fetched again; it must be usable, fresh by
+  `stale_quote_seconds("stock")` with the clock read after that fetch, and
+  priced $20 to $150. Otherwise (a `MarketDataError` from that fetch too) the
+  run reports `no_price` with no order and no cycle. From that price it
+  selects a put on the pick (below) at target strike price x 0.90
+  (`PUT_BELOW`). No contract (an empty or unusable chain,
+  or a `MarketDataError` from it): `no_contract`. Contracts 0, or collateral
+  (strike x 100 x contracts) above free cash: `insufficient_cash`. Otherwise
+  the cycle is added with phase `put` and one order sells the contracts
+  (`Order(contract, "option", "sell", quantity=n)`). An opening sale the
+  ledger later rejects keeps its cycle; the next `checks` run sells the put
+  again (it still counts as the week's new cycle). A `MarketDataError` from
+  the universe quotes, or an `LLMError`, makes the run `error`.
+- **Reply format**: `{"symbol": "XXXX", "reason": "one sentence"}`. `validate`
+  accepts only an object whose `symbol` is a str that, after
+  `strip().upper()`, is eligible; other fields (a price, a strike) are
+  ignored. Each refused reply is recorded with `RunContext.reject` (seq 0, 1)
+  with the first matching reason:
+
+  | Reason | Reply |
+  | --- | --- |
+  | `invalid_pick` | not an object, or `symbol` missing or not a str |
+  | `unknown_symbol` | not in the S&P 500 list |
+  | `already_in_cycle` | a stock already in a cycle |
+  | `not_eligible` | in the list, but with no fresh usable quote or priced outside $20 to $150 |
+
+  There is no regex or free-text extraction. When both attempts are refused
+  (`InvalidReplyError`) the run is `ok`, reports `no_pick` and orders nothing:
+  no new cycle that week.
+- **`checks` run**: reconciles; with no cycle returns no order with no market
+  data call. Then, for each cycle in underlying order:
+  - an option open and its expiry passed (before its date's New York day, or
+    at or after its session close): **awaiting settlement**, nothing (the
+    runner settles it at the next real run, `docs/RUNNER.md`);
+  - an option open, not expired: one `latest_quotes` call for all such
+    contracts. With a usable quote no older than `stale_quote_seconds("option")`
+    (judged with the clock read after the fetch) whose `ask x 100 x contracts
+    <= 0.50 x premium` (`CLOSE_AT`; premium = minus the position's cost basis,
+    exact `Decimal`), it buys all the contracts back, reason `close_50`.
+    Otherwise nothing, and it is checked again next time;
+  - no option, phase `put`: the underlying's stock quote (one call for these
+    cycles) must be usable and fresh by the stock limit. A put is selected at
+    target price x 0.90; contracts as above; it is sold, reason `sell_put`,
+    when its collateral fits the free cash left after the puts sold earlier in
+    this run. Otherwise nothing, and it is tried again next check;
+  - no option, phase `call`, 100 shares or more: a call is selected at target
+    ledger average cost x 1.10 (`CALL_ABOVE`); contracts = floor(shares /
+    100), reason `sell_call`;
+  - no option, phase `call`, 1 to 99 shares (only after a reverse split, see
+    `docs/OPTIONS.md`): the shares are sold, reason `sell_leftover`, and the
+    cycle ends at the next run.
+
+  Orders come as buys to close, then option sales, then stock sales. A
+  `MarketDataError` from a quote or chain call leaves the cycles it concerns
+  unchanged for this run; it is not a run error.
+- **Contract selection** (`select_contract`, pure, tested on its own): the
+  chain is fetched with `option_chain(underlying, kind, d + 7, d + 21,
+  target x 0.95, target x 1.05)` (`EXPIRY_WINDOW`, `STRIKE_BAND`; the strike
+  bounds rounded inward to 0.001), `d` the run's New York date. A candidate is
+  kept when its root equals the underlying (a standard contract), its expiry is
+  a trading day 7 to 21 days after `d` (an expiry outside the calendar's years
+  is excluded, so from about 2027-12-27 no new contract can be opened before
+  the season ends), its strike is in the band, its quote is usable and fresh by
+  `stale_quote_seconds("option")` with the clock read after the chain fetch,
+  its bid is above 0, and for a put its strike is below the underlying's price.
+  The choice is by `(|days - 14|, days, |strike - target|, tie)`, the tie
+  being the lower strike for a put and the higher for a call. None left: no
+  contract.
+- **Reports**: every `open` run stores `{"kind": "open", "outcome", "symbol",
+  "contract", "contracts", "orders": [{"seq", "symbol", "reason": "open_put"}]}`
+  with outcome `open_put`, `no_free_slot`, `no_candidates`, `no_pick`,
+  `no_price`, `no_contract` or `insufficient_cash` (`symbol`, `contract` and `contracts`
+  are `null` until known). A `checks` run that orders stores `{"kind":
+  "checks", "orders": [{"seq", "symbol", "reason"}]}` with reasons
+  `close_50`, `sell_put`, `sell_call` and `sell_leftover`; one with no order
+  stores none. The competitor page reads both (`docs/LEADERBOARD.md`).
+- **Prompt files**: `strategies/wheel/system.txt` and `prompt.txt`, filled
+  with `prompt_text.fill`. The prompt holds the decision time (`slot_at` in
+  New York; the clock for a manual run), the underlyings in a cycle to avoid
+  (or "none"), the slot size and the cycle limit, the price range, the put about
+  10% below the price at about 14 days, the contracts formula, the 50%
+  buy-back rule, assignment and covered calls 10% above cost until called
+  away, that the engine sets every price and chooses the contract, the eligible
+  symbols in universe order and the reply format. It asks for a liquid large
+  cap with an active options chain, and to prefer another stock when the model
+  knows of earnings within the next 14 days; it says the list is already
+  filtered on current prices, so no pick rests on prices from another date.
+  Identical inputs give byte-identical text.
+- The strategy never places an order or touches the database itself; the
+  runner and ledger do. Manual runs (`scripts/run_strategy.py wheel --dry-run
+  ...`) are dry runs: a dry `open` still calls the model, nothing settles, and
+  no state is saved.

@@ -1,0 +1,24 @@
+Decision time: {{decision_time}}
+
+## Task
+Pick one liquid large cap US stock with an active options chain to start a new wheel cycle: sell a cash-secured put on it now, and if the shares are assigned, sell covered calls on them.
+
+## Stocks already in a cycle (do not pick these)
+{{in_cycle}}
+
+## Rules
+- Pick exactly one symbol, spelled exactly as in the list below. Only the listed symbols can be picked: each is in the contest's S&P 500 list, has a recent price from {{price_min}} to {{price_max}} and is not already in a cycle.
+- Choose a liquid large cap with an active options chain. If you know of earnings due within the next {{target_days}} days for a stock, prefer another one. Do not rely on prices or news from another date: the list below is already filtered on current prices.
+- The engine sets every price and chooses the contract; any price, strike or date you send is ignored.
+- Each cycle uses one slot of {{slot}} (at most {{slots}} cycles at once). The engine sells a put with a strike about {{put_below}}% below the current price, about {{target_days}} days to expiry. Contracts = floor({{slot}} / (strike x 100)); the strike x 100 x contracts is held as cash collateral.
+- When the option's ask costs {{close_at}}% of the premium received or less, the engine buys it back and sells a new one.
+- At expiry the option settles on the stock's close that day. A put below its strike is assigned: the shares are bought at the strike. The engine then sells covered calls about {{call_above}}% above that cost, with the same {{close_at}}% buy-back rule, until the shares are called away. The slot is then free.
+- You cannot change these rules.
+
+## Symbols you can pick
+{{symbols}}
+
+## Reply format
+Reply with one JSON object and nothing else:
+{"symbol": "XXXX", "reason": "one sentence"}
+"symbol" is one ticker from the list above, spelled exactly.

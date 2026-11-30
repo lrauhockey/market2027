@@ -1,8 +1,10 @@
 """The contest ledger: the only code that changes cash or positions.
 
 Money is stored as integer cents. Quantities and prices are exact Decimal
-strings. Times are UTC ISO 8601 strings. Every fill, rejection and split runs in
-one BEGIN IMMEDIATE transaction, so two processes sharing a database serialise.
+strings. Times are UTC ISO 8601 strings. Every fill, rejection, settlement and
+split runs in one BEGIN IMMEDIATE transaction, so two processes sharing a
+database serialise. Short options (the wheel's) are rows of asset class
+`option` with negative quantity and cost basis; see docs/OPTIONS.md.
 """
 import sqlite3
 from contextlib import contextmanager
@@ -11,8 +13,17 @@ from datetime import UTC, timedelta
 from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+from engine.options import (
+    MULTIPLIER,
+    collateral_cents,
+    contract_symbol,
+    parse_contract,
+    usable_option_quote,
+)
+from marketdata.calendar import NEW_YORK
+
 SCHEMA_VERSION = 1
-ASSET_CLASSES = ("stock", "crypto")
+ASSET_CLASSES = ("stock", "crypto", "option")
 SIDES = ("buy", "sell")
 CRYPTO_STEP = Decimal("0.00000001")  # 8 decimal places
 BUSY_TIMEOUT_MS = 10000
@@ -103,7 +114,7 @@ class OrderResult:
     quantity: Decimal | None = None
     fill_price: Decimal | None = None
     gross_cents: int | None = None
-    realized_pnl_cents: int | None = None  # sells only
+    realized_pnl_cents: int | None = None  # sells and option buys to close only
 
 
 def connect(db_path):
@@ -165,6 +176,13 @@ def _check_number(name, value):
         raise TypeError(f"{name} must be Decimal or int, not {type(value).__name__}")
     if isinstance(value, Decimal) and not value.is_finite():
         raise ValueError(f"{name} must be a finite number, not {value}")
+
+
+def _removed(held_cost, quantity, held_qty):
+    """The cost basis taken off when `quantity` of `held_qty` (both > 0) leaves: pro rata, half up."""
+    if quantity == held_qty:
+        return held_cost
+    return int((Decimal(held_cost) * quantity / held_qty).to_integral_value(ROUND_HALF_UP))
 
 
 def _insert_journal(conn, competitor_id, kind, symbol, fill_id, amount_cents, realized_pnl_cents,
@@ -235,6 +253,11 @@ class Ledger:
             raise ValueError(f"unknown side {order.side!r}")
         if order.asset_class not in ASSET_CLASSES:
             raise ValueError(f"unknown asset class {order.asset_class!r}")
+        if order.asset_class == "option":
+            if parse_contract(order.symbol) is None:
+                raise ValueError(f"{order.symbol!r} is not an OCC option symbol")
+            if order.notional is not None:
+                raise ValueError("option orders give a quantity of contracts, not a notional")
         if (order.quantity is None) == (order.notional is None):
             raise ValueError("give exactly one of quantity and notional")
         if order.quantity is not None:
@@ -247,7 +270,7 @@ class Ledger:
         conn = self.conn
         notional = None if order.notional is None else Decimal(order.notional)
         quantity = None if order.quantity is None else Decimal(order.quantity)
-        if order.side == "buy":
+        if order.side == "buy" or order.asset_class == "option":
             held_class = conn.execute(
                 "SELECT asset_class FROM positions WHERE competitor_id = ? AND symbol = ?",
                 (order.competitor_id, order.symbol),
@@ -256,7 +279,10 @@ class Ledger:
                 raise ValueError(
                     f"{order.symbol} is already held as {held_class[0]}, not {order.asset_class}"
                 )
-        reason, fill = self._decide(order, quote, now, quantity, notional)
+        if order.asset_class == "option":
+            reason, fill = self._decide_option(order, quote, now, quantity)
+        else:
+            reason, fill = self._decide(order, quote, now, quantity, notional)
         order_id = conn.execute(
             "INSERT INTO orders (order_key, competitor_id, symbol, asset_class, side, quantity,"
             " notional_cents, status, reject_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -270,15 +296,22 @@ class Ledger:
 
         quantity, price, gross_cents, held_qty, held_cost = fill
         realized = None
-        if order.side == "buy":
+        if order.asset_class == "option" and order.side == "sell":  # sell to open: a short
+            new_qty = held_qty - quantity
+            new_cost = held_cost - gross_cents
+            cash_change = gross_cents
+        elif order.asset_class == "option":  # buy to close
+            removed = _removed(held_cost, quantity, -held_qty)
+            realized = -removed - gross_cents
+            new_qty = held_qty + quantity
+            new_cost = held_cost - removed
+            cash_change = -gross_cents
+        elif order.side == "buy":
             new_qty = held_qty + quantity
             new_cost = held_cost + gross_cents
             cash_change = -gross_cents
         else:
-            if quantity == held_qty:
-                removed = held_cost
-            else:
-                removed = int((Decimal(held_cost) * quantity / held_qty).to_integral_value(ROUND_HALF_UP))
+            removed = _removed(held_cost, quantity, held_qty)
             realized = gross_cents - removed
             new_qty = held_qty - quantity
             new_cost = held_cost - removed
@@ -334,14 +367,84 @@ class Ledger:
 
         held_qty, held_cost = self._position(order.competitor_id, order.symbol, order.asset_class)
         if order.side == "buy":
-            cash = self.conn.execute(
-                "SELECT cash_cents FROM cash WHERE competitor_id = ?", (order.competitor_id,)
-            ).fetchone()[0]
-            if gross_cents > cash:
+            # Cash a short put reserves cannot be spent.
+            if gross_cents > self._cash_cents(order.competitor_id) - self._reserved_cents(order.competitor_id):
                 return "insufficient_cash", None
-        elif quantity > held_qty:
+        elif quantity > held_qty - self._covered_shares(order.competitor_id, order.symbol, order.asset_class):
             return "insufficient_position", None
         return None, (quantity, price, gross_cents, held_qty, held_cost)
+
+    def _decide_option(self, order, quote, now, quantity):
+        """Return (reject_reason, None) or (None, fill details) for a sell to open or a buy to close."""
+        competitor_id = order.competitor_id
+        contract = parse_contract(order.symbol)
+        if quantity <= 0:
+            return "non_positive_amount", None
+        if quantity != quantity.to_integral_value():
+            return "invalid_quantity", None
+        market = self.conn.execute(
+            "SELECT market FROM competitors WHERE id = ?", (competitor_id,)
+        ).fetchone()[0]
+        if market != "options":
+            return "options_not_allowed", None
+        if not self.calendar.is_open("option", now):
+            return "market_closed", None
+        if contract.expiry < now.astimezone(NEW_YORK).date():
+            return "expired_contract", None
+        if not usable_option_quote(quote, order.symbol):
+            return "missing_quote", None
+        limit = timedelta(seconds=self.season.stale_quote_seconds["option"])
+        if now.astimezone(UTC) - quote.timestamp.astimezone(UTC) > limit:
+            return "stale_quote", None
+
+        held_qty, held_cost = self._position(competitor_id, order.symbol, "option")
+        cash = self._cash_cents(competitor_id)
+        reserved = self._reserved_cents(competitor_id)
+        if order.side == "sell":  # sell to open at the bid
+            price = quote.bid
+            gross_cents = int((quantity * price * MULTIPLIER * 100).to_integral_value(ROUND_FLOOR))
+            if contract.kind == "put":
+                if collateral_cents(contract, quantity) > cash - reserved:
+                    return "insufficient_collateral", None
+            else:
+                held_shares, _cost = self._position(competitor_id, contract.underlying, "stock")
+                uncovered = held_shares - self._covered_shares(competitor_id, contract.underlying, "stock")
+                if quantity * MULTIPLIER > uncovered:
+                    return "insufficient_shares", None
+        else:  # buy to close at the ask
+            price = quote.ask
+            gross_cents = int((quantity * price * MULTIPLIER * 100).to_integral_value(ROUND_CEILING))
+            if quantity > -held_qty:
+                return "insufficient_position", None
+            released = collateral_cents(contract, quantity) if contract.kind == "put" else 0
+            if cash - gross_cents < reserved - released:
+                return "insufficient_cash", None
+        return None, (quantity, price, gross_cents, held_qty, held_cost)
+
+    def _cash_cents(self, competitor_id):
+        return self.conn.execute(
+            "SELECT cash_cents FROM cash WHERE competitor_id = ?", (competitor_id,)
+        ).fetchone()[0]
+
+    def _short_options(self, competitor_id):
+        """[(symbol, Contract, contracts short)] of the competitor's open options."""
+        rows = self.conn.execute(
+            "SELECT symbol, quantity FROM positions WHERE competitor_id = ? AND asset_class = 'option'"
+            " ORDER BY symbol",
+            (competitor_id,),
+        ).fetchall()
+        return [(symbol, parse_contract(symbol), -Decimal(quantity)) for symbol, quantity in rows]
+
+    def _reserved_cents(self, competitor_id):
+        """The collateral of the competitor's open short puts, in cents."""
+        return sum(collateral_cents(c, n) for _s, c, n in self._short_options(competitor_id) if c.kind == "put")
+
+    def _covered_shares(self, competitor_id, symbol, asset_class):
+        """Shares of `symbol` that the competitor's open short calls cover (0 unless a stock)."""
+        if asset_class != "stock":
+            return 0
+        return sum(n * MULTIPLIER for _s, c, n in self._short_options(competitor_id)
+                   if c.kind == "call" and c.underlying == symbol)
 
     def _position(self, competitor_id, symbol, asset_class):
         """Quantity and cost basis held; a holding of the other asset class counts as none."""
@@ -384,10 +487,15 @@ class Ledger:
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
                 raise ValueError(f"{name} must be a positive int")
         if quote is not None:
+            if isinstance(quote.price, bool):
+                raise TypeError("quote price is a bool; use Decimal or int")
             _check_number("quote price", quote.price)
+            if quote.symbol != symbol or quote.asset_class != "stock" or quote.price <= 0:
+                raise ValueError(f"split of {symbol} needs a stock quote of {symbol} with a positive price")
         now = _utc(self._now())
         conn = self.conn
         with _transaction(conn):
+            self._split_options(symbol, numerator, denominator, now)
             rows = conn.execute(
                 "SELECT competitor_id, quantity, cost_basis_cents FROM positions"
                 " WHERE symbol = ? AND asset_class = 'stock' ORDER BY competitor_id",
@@ -419,6 +527,131 @@ class Ledger:
                 _insert_journal(conn, competitor_id, "split", symbol, None, cash_in_lieu,
                                 cash_in_lieu - removed, note, now)
 
+    def _split_options(self, symbol, numerator, denominator, now):
+        """Adjust every open short option on `symbol` for a split, inside apply_split's transaction.
+
+        A whole forward split (k = numerator / denominator) turns n contracts at strike K
+        into n x k contracts at K / k, with the cost basis unchanged. Any other ratio, or
+        a new strike that is not a multiple of 0.001, raises ValueError.
+        """
+        conn = self.conn
+        rows = [(cid, s, Decimal(q), cost) for cid, s, q, cost in conn.execute(
+            "SELECT competitor_id, symbol, quantity, cost_basis_cents FROM positions"
+            " WHERE asset_class = 'option' ORDER BY competitor_id, symbol").fetchall()
+            if parse_contract(s).underlying == symbol]
+        if not rows:
+            return
+        ratio = f"{numerator}-for-{denominator}"
+        if numerator % denominator:
+            cid, s = rows[0][:2]
+            raise ValueError(f"split {ratio} of {symbol} is not a whole forward split and {cid} holds"
+                             f" option {s}: apply it after the option settles (docs/OPTIONS.md)")
+        k = numerator // denominator
+        moved = []
+        for cid, s, quantity, cost in rows:
+            c = parse_contract(s)
+            try:
+                new = contract_symbol(c.underlying, c.expiry, c.kind, c.strike / k)
+            except ValueError:
+                raise ValueError(f"split {ratio} of {symbol}: {cid}'s option {s} would get strike"
+                                 f" {c.strike / k}, not a multiple of 0.001") from None
+            conn.execute("DELETE FROM positions WHERE competitor_id = ? AND symbol = ?", (cid, s))
+            moved.append((cid, s, quantity, cost, new))
+        for cid, s, quantity, cost, new in moved:
+            self._set_position(cid, new, "option", quantity * k, cost)
+            note = f"split {ratio}: {s} x{-quantity} -> {new} x{-quantity * k}"
+            _insert_journal(conn, cid, "split", new, None, 0, None, note, now)
+
+    # ---- settlement ----
+
+    def settle_option(self, competitor_id, symbol, close):
+        """Settle an expired short option from its underlying's raw close on the expiry day.
+
+        Put, close < strike: assigned (shares bought at the strike). Call, close > strike:
+        called away (shares sold at the strike). Otherwise it expires worthless. Returns
+        `assigned`, `called_away` or `expired`, or None when no such short is held.
+        """
+        if isinstance(close, bool):
+            raise TypeError("close is a bool; use Decimal or int")
+        _check_number("close", close)
+        if close <= 0:
+            raise ValueError(f"close must be > 0, not {close}")
+        contract = parse_contract(symbol)
+        if contract is None:
+            raise ValueError(f"{symbol!r} is not an OCC option symbol")
+        session = self.calendar.session(contract.expiry)
+        if session is None:
+            raise ValueError(f"{symbol} expires {contract.expiry}, not a trading day")
+        now = self._now()
+        if now.astimezone(UTC) < session[1].astimezone(UTC):
+            raise ValueError(f"{symbol} cannot settle before the {contract.expiry} close")
+        conn = self.conn
+        with _transaction(conn):
+            self._check_competitor(competitor_id)
+            row = conn.execute(
+                "SELECT quantity, cost_basis_cents FROM positions"
+                " WHERE competitor_id = ? AND symbol = ? AND asset_class = 'option'",
+                (competitor_id, symbol),
+            ).fetchone()
+            if row is None:
+                return None
+            contracts, cost = -Decimal(row[0]), row[1]
+            strike = contract.strike
+            shares = contracts * MULTIPLIER
+            if contract.kind == "put" and close < strike:
+                outcome, kind, side, word = "assigned", "assign", "buy", "assigned"
+            elif contract.kind == "call" and close > strike:
+                outcome, kind, side, word = "called_away", "call_away", "sell", "called away"
+            else:
+                outcome, kind, side, word = "expired", None, None, "expired"
+            note = (f"{word}: {contract.underlying} {contract.kind} {format(strike.normalize(), 'f')}"
+                    f" expired {contract.expiry.isoformat()}, close {close}")
+            at = _utc(now)
+            key = f"settle:{competitor_id}:{symbol}"
+            # Option leg: the short leaves at 0; the premium in its cost basis is realized.
+            fill_id = self._settlement_fill(f"{key}:option", competitor_id, symbol, "option", "buy",
+                                            contracts, Decimal(0), 0, -cost, at)
+            self._set_position(competitor_id, symbol, "option", Decimal(0), 0)
+            _insert_journal(conn, competitor_id, "expire", symbol, fill_id, 0, -cost, note, at)
+            if side is None:
+                return outcome
+            # Stock leg at exactly the strike, no slippage.
+            gross = int(strike * shares * 100)
+            held_qty, held_cost = self._position(competitor_id, contract.underlying, "stock")
+            if side == "buy":
+                realized = None
+                new_qty, new_cost, cash_change = held_qty + shares, held_cost + gross, -gross
+            else:
+                removed = _removed(held_cost, shares, held_qty)
+                realized = gross - removed
+                new_qty, new_cost, cash_change = held_qty - shares, held_cost - removed, gross
+            fill_id = self._settlement_fill(f"{key}:stock", competitor_id, contract.underlying, "stock", side,
+                                            shares, strike, gross, realized, at)
+            conn.execute(
+                "UPDATE cash SET cash_cents = cash_cents + ? WHERE competitor_id = ?",
+                (cash_change, competitor_id),
+            )
+            self._set_position(competitor_id, contract.underlying, "stock", new_qty, new_cost)
+            _insert_journal(conn, competitor_id, kind, contract.underlying, fill_id, cash_change, realized,
+                            note, at)
+            return outcome
+
+    def _settlement_fill(self, order_key, competitor_id, symbol, asset_class, side, quantity, price,
+                         gross_cents, realized, at):
+        """Insert a filled settlement order and its fill; returns the fill id."""
+        order_id = self.conn.execute(
+            "INSERT INTO orders (order_key, competitor_id, symbol, asset_class, side, quantity,"
+            " notional_cents, status, reject_reason, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, NULL, 'filled', NULL, ?)",
+            (order_key, competitor_id, symbol, asset_class, side, str(quantity), at),
+        ).lastrowid
+        return self.conn.execute(
+            "INSERT INTO fills (order_id, competitor_id, symbol, asset_class, side, quantity, price,"
+            " gross_cents, realized_pnl_cents, filled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (order_id, competitor_id, symbol, asset_class, side, str(quantity), str(price), gross_cents,
+             realized, at),
+        ).lastrowid
+
     # ---- reads ----
 
     def starting_cash(self, competitor_id):
@@ -436,6 +669,11 @@ class Ledger:
         if row is None:
             raise ValueError(f"unknown competitor {competitor_id!r}")
         return _dollars(row[0])
+
+    def reserved_cash(self, competitor_id):
+        """Cash held as collateral by the competitor's open short puts, in dollars."""
+        self._check_competitor(competitor_id)
+        return _dollars(self._reserved_cents(competitor_id))
 
     def positions(self, competitor_id):
         rows = self.conn.execute(

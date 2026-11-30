@@ -56,9 +56,13 @@ class LockedProvider:
         with self._lock:
             return self._provider.latest_quotes(symbols, asset_class)
 
-    def daily_bars(self, symbols, asset_class, start, end):
+    def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
         with self._lock:
-            return self._provider.daily_bars(symbols, asset_class, start, end)
+            return self._provider.daily_bars(symbols, asset_class, start, end, adjustment=adjustment)
+
+    def option_chain(self, underlying, kind, expiry_from, expiry_to, strike_low, strike_high):
+        with self._lock:
+            return self._provider.option_chain(underlying, kind, expiry_from, expiry_to, strike_low, strike_high)
 
 
 class NoKeysProvider:
@@ -70,7 +74,10 @@ class NoKeysProvider:
     def latest_quotes(self, symbols, asset_class):
         raise MarketDataError("Alpaca keys missing: set ALPACA_KEY1 and ALPACA_SECRET1 in .env")
 
-    def daily_bars(self, symbols, asset_class, start, end):
+    def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
+        raise MarketDataError("Alpaca keys missing: set ALPACA_KEY1 and ALPACA_SECRET1 in .env")
+
+    def option_chain(self, underlying, kind, expiry_from, expiry_to, strike_low, strike_high):
         raise MarketDataError("Alpaca keys missing: set ALPACA_KEY1 and ALPACA_SECRET1 in .env")
 
 
@@ -80,7 +87,8 @@ def build_market_data(clock, out=print):
         out("warning: ALPACA_KEY1 and ALPACA_SECRET1 are not set in .env: every quote will be missing")
         provider = NoKeysProvider()
     else:
-        provider = AlpacaProvider(config.ALPACA_KEY1, config.ALPACA_SECRET1, config.ALPACA_FEED)
+        provider = AlpacaProvider(config.ALPACA_KEY1, config.ALPACA_SECRET1, config.ALPACA_FEED,
+                                  options_feed=config.ALPACA_OPTIONS_FEED)
     return LockedProvider(CachedProvider(provider, now=clock))
 
 

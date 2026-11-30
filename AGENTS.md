@@ -9,7 +9,8 @@ holds the rules, decisions and layout. Work is defined by the user stories in
 `factory/stories/`, listed in order in `factory/backlog.md`.
 Market data limits (feed, staleness, batching, calendar) are in `docs/DATA.md`.
 The strategy interface, schedules, runs and the worker are in `docs/RUNNER.md`.
-Read `docs/AI-DECISIONS.md` before touching AI strategies or model-picked strategies (trailing stop, congress mirror): reply format, validation, rejections.
+Read `docs/AI-DECISIONS.md` before touching AI strategies or model-picked strategies (trailing stop, congress mirror, wheel): reply format, validation, rejections.
+Read `docs/OPTIONS.md` before touching options or the wheel: OCC contracts, the ledger's short puts and covered calls, collateral, settlement, splits and valuation (the options feed's limits are in `docs/DATA.md`).
 Read `docs/OVERSOLD.md` before touching the oversold strategy: Williams %R, scan, exits, reports, and the Buffett quality filter on SEC data (SEC limits are in `docs/DATA.md`).
 Congressional trade disclosures (sources checked, the House Clerk source, request rules, the store) are in `docs/CONGRESS-DATA.md`.
 The test season, `SEASON` (test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.

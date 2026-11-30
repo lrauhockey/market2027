@@ -4,14 +4,17 @@ Read-only: no table, row, file or directory is ever created or changed. The
 caller passes the season, the database path and the clock; nothing here loads a
 season file. The rules are in docs/LEADERBOARD.md.
 """
+import json
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from engine import metrics
 from engine.ledger import Ledger, connect
+from engine.options import is_due, parse_contract
 from engine.registry import Registry
 from engine.runner import Runner
+from engine.strategy import _decode
 from engine.valuation import LATE_LIMIT, valuation_slots
 from llm.client import parse_reply
 from llm.errors import InvalidReplyError
@@ -197,16 +200,20 @@ def competitor_page(db_path, season, competitor_id, clock):
         cash = led.cash(competitor_id)
         positions = led.positions(competitor_id)
         fills = led.fills(competitor_id)[::-1]
+        reserved = led.reserved_cash(competitor_id)
     finally:
         led.close()
     runner = _runner(db_path, season, tables, clock)
     page = {
         "status": status, "row": row, "cash": cash, "positions": positions,
         "chart": chart(season, history, [competitor_id]),
-        "runs": [], "run_counts": {}, "errors": [], "scan": None,
+        "runs": [], "run_counts": {}, "errors": [], "scan": None, "wheel": None,
     }
     with closing(connect(db_path)) as conn:
         page["trades"] = _trades(conn, tables, runner, competitor_id, fills)
+        if competitor_id == "wheel":
+            page["wheel"] = wheel_cycles(conn, tables, competitor_id, positions, fills, reserved,
+                                         _utc_now(clock))
         if runner is not None:
             page["run_counts"] = dict(conn.execute(
                 "SELECT status, COUNT(*) FROM runs WHERE competitor_id = ? GROUP BY status ORDER BY status",
@@ -229,6 +236,12 @@ def _dicts(conn, sql, params):
 
 def _trades(conn, tables, runner, competitor_id, fills):
     """The fills, newest first, each with its run's schedule and a reason."""
+    # Option settlements have no run: their reason is the journal note (`assigned: ...`).
+    notes = dict(conn.execute(
+        "SELECT f.id, j.note FROM fills f JOIN orders o ON o.id = f.order_id"
+        " JOIN cash_journal j ON j.fill_id = f.id"
+        " WHERE f.competitor_id = ? AND o.order_key LIKE 'settle:%' AND j.note IS NOT NULL",
+        (competitor_id,)).fetchall())
     runs = {}
     if runner is not None:
         for order_id, run_id, seq, schedule in conn.execute(
@@ -240,7 +253,7 @@ def _trades(conn, tables, runner, competitor_id, fills):
     trades = []
     for fill in fills:
         run = runs.get(fill["order_id"])
-        reason = None
+        reason = _text(notes.get(fill["id"]))
         if run is not None:
             run_id, seq, schedule = run
             if "llm_calls" in tables:
@@ -311,11 +324,55 @@ def report_reason(report, symbol, seq):
         for c in report.get("candidates") or []:
             if isinstance(c, dict) and c.get("symbol") == symbol and c.get("outcome") == "buy":
                 return _printable(f"oversold scan: rank {c.get('rank')}, Williams %R {c.get('williams_r')}")
-    elif kind == "checks":
+    elif kind in ("checks", "open"):
         for o in report.get("orders") or []:
             if isinstance(o, dict) and o.get("seq") == seq:
                 return _text(o.get("reason"))
     return None
+
+# ---- wheel ----
+
+
+def _premium(fills):
+    """Net option premium of fills: option sell gross minus option buy gross, in dollars."""
+    cents = sum(f["gross_cents"] if f["side"] == "sell" else -f["gross_cents"]
+                for f in fills if f["asset_class"] == "option")
+    return metrics.dollars(cents)
+
+
+def wheel_cycles(conn, tables, competitor_id, positions, fills, reserved, now):
+    """The wheel's Open cycles card: premium collected, collateral reserved and one row per cycle.
+
+    The cycles come from the strategy's `cycles` state (a plain SELECT); everything
+    else from the ledger reads the page already made.
+    """
+    cycles = {}
+    if "strategy_state" in tables:
+        row = conn.execute("SELECT value FROM strategy_state WHERE competitor_id = ? AND key = 'cycles'",
+                           (competitor_id,)).fetchone()
+        if row is not None:
+            cycles = _decode(json.loads(row[0])) or {}
+    calendar = MarketCalendar()
+    today = now.astimezone(NEW_YORK).date()
+    stocks = {p["symbol"]: p for p in positions if p["asset_class"] == "stock"}
+    rows = []
+    for underlying in sorted(cycles):
+        cycle = cycles[underlying]
+        started = datetime.fromisoformat(cycle["started_at"])
+        option = None
+        for p in positions:
+            contract = parse_contract(p["symbol"]) if p["asset_class"] == "option" else None
+            if contract is not None and contract.underlying == underlying:
+                option = {"symbol": p["symbol"], "kind": contract.kind, "strike": contract.strike,
+                          "expiry": contract.expiry, "contracts": -p["quantity"], "premium": -p["cost_basis"],
+                          "awaiting": contract.expiry < today or is_due(calendar, contract, now)}
+                break
+        phase = "awaiting settlement" if option is not None and option["awaiting"] else cycle["phase"]
+        mine = [f for f in fills if (c := parse_contract(f["symbol"])) is not None and f["asset_class"] == "option"
+                and c.underlying == underlying and datetime.fromisoformat(f["filled_at"]) >= started]
+        rows.append({"underlying": underlying, "started_at": started, "phase": phase, "option": option,
+                     "stock": stocks.get(underlying), "premium": _premium(mine)})
+    return {"premium": _premium(fills), "reserved": reserved, "cycles": rows}
 
 # ---- chart ----
 

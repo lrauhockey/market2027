@@ -85,7 +85,7 @@ class Market(FreshQuotes):
                     quotes[symbol] = change(quotes[symbol])
         return quotes
 
-    def daily_bars(self, symbols, asset_class, start, end):
+    def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
         self.bar_calls.append((tuple(symbols), asset_class, start, end))
         return {s: list(self._bars[s]) for s in symbols if s in self._bars}
 

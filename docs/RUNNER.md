@@ -15,7 +15,11 @@ A strategy (`engine/strategy.py`, base class `Strategy`) is any object with:
 `Order(symbol, asset_class, side, quantity=None, notional=None)` has no
 competitor, order key or price: the runner sets the competitor and the key, and
 the ledger sets the price (fairness rule 1). Give exactly one of `quantity` and
-`notional` (dollars), as `Decimal` or `int`, never float.
+`notional` (dollars), as `Decimal` or `int`, never float. `asset_class` is
+`stock`, `crypto` or `option`. An `option` order (the wheel only) names an OCC
+contract symbol (`XYZ270125P00045000`) and gives a whole number of contracts
+as `quantity`, never a `notional`: `sell` opens a short, `buy` closes one
+(`docs/OPTIONS.md`). An order that breaks these rules makes the run `error`.
 
 **Order keys** (a stable contract): the runner submits order number `seq` of
 the list `run` returned (its index, from 0) with the ledger order key
@@ -33,10 +37,12 @@ never appear in the ledger.
 - `clock`: returns the current aware datetime (the runner's injected clock);
 - `market_data`: the `MarketDataProvider` (quotes, bars, `calendar`);
 - `account`: read-only view of this competitor only: `cash()`,
-  `starting_cash()`, `positions()`, `orders()`, `fills()`,
-  `slippage_bps(asset_class)` (the slippage the ledger fills with, from the
-  runner's season), and `stale_quote_seconds(asset_class)` (how old a quote may
-  be when the ledger fills, in seconds, from the runner's season);
+  `starting_cash()`, `positions()`, `orders()`, `fills()`, `reserved_cash()`
+  (the cash the competitor's open short puts hold as collateral, in dollars;
+  0 without options), `slippage_bps(asset_class)` (the slippage the ledger
+  fills with, from the runner's season), and `stale_quote_seconds(asset_class)`
+  (how old a quote may be when the ledger fills, in seconds, from the runner's
+  season; `option` included);
 - `state`: this competitor's state store: `get(key, default=None)`,
   `set(key, value)`, `delete(key)`. Keys are non-empty str. Values are `None`,
   bool, int, str, `Decimal` (round-trips exactly), and lists or str-keyed dicts
@@ -59,8 +65,9 @@ never appear in the ledger.
   dry and real runs, and only when `run` returns a valid result. The oversold
   strategy reports each scan and exits run this way (see `docs/OVERSOLD.md`), and
   the trailing stop each `checks` run that orders, with each order's rule reason,
-  and the congress mirror each `pick` and `mirror` run and each `checks` run that
-  orders (see `docs/AI-DECISIONS.md`). The competitor pages read them
+  the congress mirror each `pick` and `mirror` run and each `checks` run that
+  orders, and the wheel each `open` run and each `checks` run that orders (see
+  `docs/AI-DECISIONS.md`). The competitor pages read them
   (`docs/LEADERBOARD.md`).
 
 Register a strategy in `strategies/__init__.py`: `IMPLEMENTATIONS` maps the
@@ -134,6 +141,19 @@ order is `error`, the run is `error`, and later orders stay `not_submitted`.
 **Dry runs**: orders are validated as in a real run and recorded with status
 `dry_run`; nothing is submitted, no state is saved, and cash, positions and
 the ledger tables are unchanged.
+
+**Option settlement**: in a real run only, after the lock is taken and before
+`run` is called, the runner settles every expired short option of that
+competitor with `engine.options.settle_due(ledger, market_data, competitor_id,
+now)`: an option is due from its expiry day's session close. It makes one
+`daily_bars(underlyings, "stock", day, day, adjustment="raw")` call per expiry
+day and calls `Ledger.settle_option` with each underlying's close that day. An
+underlying with no bar for that exact day or an unusable close is left open
+and logged on the `runner` logger; a `MarketDataError` leaves every option
+open and the run goes on. Either is retried at the next real run. The strategy
+then runs on the settled ledger. Dry runs and the command never settle. For
+competitors without options this reads their positions and does nothing else.
+The outcomes and their ledger rows are in `docs/OPTIONS.md`.
 
 ## Tables
 Created in the season database with `CREATE TABLE IF NOT EXISTS`; the ledger's

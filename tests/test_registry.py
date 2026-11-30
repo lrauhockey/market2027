@@ -12,19 +12,23 @@ from strategies.congress import CongressMirror
 from strategies.example_spy import BuyHoldSpy
 from strategies.oversold import Oversold
 from strategies.trailing_stop import TrailingStop
+from strategies.wheel import Wheel
 from tests.runner_fakes import DEV_SEASON, ROOT, SEASON, A, B, FakeStrategy
 
 CRYPTO = {"ai-claude-crypto": "claude", "ai-openai-crypto": "openai", "ai-nemotron-crypto": "nemotron"}
 STOCKS = {"ai-claude-stocks": "claude", "ai-openai-stocks": "openai", "ai-nemotron-stocks": "nemotron"}
 
 
-def test_real_season_lists_every_competitor_but_the_wheel_implemented():
+def test_real_season_lists_every_competitor_implemented():
     registry = build_registry(SEASON)
     entries = registry.entries()
     assert [e.competitor_id for e in entries] == [c.id for c in SEASON.competitors]
     assert len(entries) == 10
-    assert registry.implemented() == (*STOCKS, *CRYPTO, "trailing-stop", "congress", "oversold")
-    assert [e.competitor_id for e in entries if not e.implemented] == ["wheel"]
+    assert registry.implemented() == (*STOCKS, *CRYPTO, "trailing-stop", "wheel", "congress", "oversold")
+    assert [e.competitor_id for e in entries if not e.implemented] == []
+    wheel = registry.strategy("wheel")
+    assert type(wheel) is Wheel
+    assert (wheel.id, wheel.slot) == ("wheel", "picker")
     congress = registry.strategy("congress")
     assert type(congress) is CongressMirror
     assert (congress.id, congress.slot) == ("congress", "picker")
@@ -64,8 +68,10 @@ def test_dev_season_matches_real_season_settings():
     assert [(c.id, c.market) for c in DEV_SEASON.competitors] == [("example-spy", "stocks")]
 
 
-def test_implementations_hold_the_example_three_crypto_three_stocks_trailing_stop_oversold_and_congress():
-    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO, *STOCKS, "trailing-stop", "oversold", "congress"]
+def test_implementations_hold_the_example_three_crypto_three_stocks_trailing_stop_oversold_congress_and_wheel():
+    assert list(IMPLEMENTATIONS) == ["example-spy", *CRYPTO, *STOCKS, "trailing-stop", "oversold", "congress",
+                                     "wheel"]
+    assert IMPLEMENTATIONS["wheel"] is Wheel
     assert IMPLEMENTATIONS["example-spy"] is BuyHoldSpy
     assert IMPLEMENTATIONS["trailing-stop"] is TrailingStop
     assert IMPLEMENTATIONS["oversold"] is Oversold

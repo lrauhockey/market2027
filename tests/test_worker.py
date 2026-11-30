@@ -239,7 +239,7 @@ def test_locked_provider_serialises_calls():
             self.active -= 1
             return {}
 
-        def daily_bars(self, symbols, asset_class, start, end):
+        def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
             return self.latest_quotes(symbols, asset_class)
 
     inner = Slow()

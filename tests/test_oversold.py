@@ -81,7 +81,7 @@ class Data:
                          self.clock() - self.ages.get(s, timedelta(0)), "fake")
                 for s in symbols if s in self.prices}
 
-    def daily_bars(self, symbols, asset_class, start, end):
+    def daily_bars(self, symbols, asset_class, start, end, adjustment="split"):
         self.bar_calls.append((tuple(symbols), asset_class, start, end))
         if "bars" in self.failing:
             raise MarketDataError("bars down")
