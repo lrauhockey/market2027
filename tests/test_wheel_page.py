@@ -100,8 +100,11 @@ def test_open_cycles_card(tmp_path):
                 "stock_cost", "cycle_premium"):
         assert mono[col], col
     assert all(page.tables_wrapped)
-    # Started and Phase may wrap, so the 12 columns fit at desktop width (case 024).
-    assert '<td class="mono wrap">2027-01-11 09:40 ET</td>' in text
+    # Started and Phase may wrap, so the 12 columns fit at desktop width (case 024); Started only
+    # between the date and the time.
+    assert '<td class="mono wrap started">2027-01-11 09:40 ET</td>' in text
+    css = (ROOT / "static" / "css" / "base.css").read_text()
+    assert "table.data td.started {\n  min-width: calc(10ch + 16px);" in css
     assert '<td class="wrap" data-col="phase"><span class="badge badge-warning">awaiting settlement</span></td>' in text
     # The settlement fills give their note as the reason.
     reasons = [cols["reason"] for _k, cols in page.rows if "reason" in cols]

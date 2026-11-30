@@ -166,6 +166,10 @@ table.data td.wrap .badge {
   white-space: normal;
 }
 
+table.data td.started {
+  min-width: calc(10ch + 16px);
+}
+
 table.data th.num,
 table.data td.num {
   text-align: right;
