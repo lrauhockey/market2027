@@ -181,7 +181,8 @@ escape in a reply) is shown escaped as `\ud800`, never an error.
 `GET /status` (`blueprints/status/`: `routes.py` HTTP only, `service.py` with no
 Flask import) shows how the contest is running. It resolves the season and
 handles a missing season file, a missing database and read errors exactly as
-the other pages, and follows the same read-only rules: plain SELECTs only, no
+the other pages (a database without a competitor of the season file is the same
+500 card as on the leaderboard: `error: database <db> has no competitor ...`), and follows the same read-only rules: plain SELECTs only, no
 table, file or lock is created or taken, no strategy runs and no market data or
 model is called. A registry is built from the season only to read the
 strategies' schedules. Every time is computed in UTC and shown in New York
@@ -203,7 +204,8 @@ time; outside text is escaped and wraps; every table sits in a `.table-wrap`.
 - **Backups**: the newest backup of this season (`engine.backup.latest_backup`)
   with its time and path, or `No backup yet`; a `Backup overdue` warning when
   the season has started and the newest backup (or, with none, the season
-  start) is more than 26 hours old.
+  start) is more than 26 hours old. A backup folder or `.toml` that cannot be
+  read is one escaped `error:` line in this card; the rest of the page shows.
 - **Errors**: the newest 20 runs of any competitor with status `error` or
   `interrupted`: time, competitor, schedule, status and error, or `No errors`.
 - **Data failures**: the season counts of `run_orders` rejected with

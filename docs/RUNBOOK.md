@@ -25,9 +25,12 @@ never reset. Any other `SEASON` value stops every command at startup.
 The dry run is the test season (`SEASON=test`, see `docs/TEST-RUN.md`) run
 from the season clone exactly as the real season will run.
 
-1. Make a release tag and check it out in the season clone by the Release
-   procedure below. Wait for `ops.py status` to show the app and the worker
-   running.
+1. Make a dry-run tag and check it out in the season clone by the Release
+   procedure below. Dry-run tags are `season-2027-dry1`, `season-2027-dry2`,
+   ... (one per dry-run fix), so `season-2027-r1` stays free for the launch.
+   They get no changelog entry (skip Release step 2): the changelog logs
+   changes after the 2027-01-01 freeze. Wait for `ops.py status` to show the
+   app and the worker running.
 2. Install the LaunchAgent, which starts the app and the worker at each login:
 
    ```bash
@@ -100,9 +103,12 @@ from the season clone exactly as the real season will run.
    ```
 
    Wait for `started worker (pid N)`. The status page shows `Worker running`
-   again; the leaderboard's missed runs count has grown and each competitor's
-   page lists the slots of the 30 minutes as `missed`. None of them ran late:
-   missed runs are never replayed.
+   again. The 15-minute rule (`docs/RUNNER.md`) decides what each slot of the
+   gap became: a slot 15 minutes late or more at the restart is recorded
+   `missed` and never replayed; a younger one (the last few 5-minute `checks`
+   before the restart) runs once at the restart and shows `ok`. So the
+   leaderboard's missed runs count has grown, and each competitor's page lists
+   the gap's older slots as `missed` and its last ones as `ok`.
 
 ## Launch (2027-01-01 to 2027-01-04)
 
@@ -141,10 +147,13 @@ from the season clone exactly as the real season will run.
 
    Wait for `active season 2027, ...`, `app running` and `worker running`.
 7. Monday 2027-01-04, before 09:30 ET: the status page shows `Worker running`
-   and next runs at 09:30 (checks, stops, the congress pick), 09:35 (the
-   trailing-stop pick, the congress mirror), 09:40 (the wheel's open) and 09:45
-   (AI stock decisions, the oversold scan) ET.
-8. After 09:45 ET: the first runs show `ok` on the status page.
+   and every competitor's next run at `2027-01-04 09:30 ET` (the page shows the
+   earliest slot of each competitor: `stops`, `checks` or the congress `pick`).
+8. After 09:45 ET: the status page shows `ok` last scheduled runs, and the first
+   runs of the day are on each competitor's page as `ok`: the congress `pick`
+   at 09:30, the trailing-stop `pick` and the congress `mirror` at 09:35, the
+   wheel's `open` at 09:40, and the AI stock `decide` and the oversold `scan` at
+   09:45 ET.
 9. After 16:00 ET: the first snapshot is on the leaderboard and the status page.
 10. After 17:00 ET: the first backup is on the status page.
 
@@ -172,26 +181,29 @@ from the season clone exactly as the real season will run.
 - The worker runs `caffeinate` while it runs (`docs/TEST-RUN.md`), which keeps
   the Mac awake on AC power.
 - After a power cut someone must log in (FileVault stays on and there is no
-  automatic login): at login the LaunchAgent runs `ops.py start`. Until then
-  every slot is recorded `missed`.
+  automatic login): at login the LaunchAgent runs `ops.py start`. The slots
+  until then are recorded `missed` (those less than 15 minutes old at the
+  start run once instead).
 
 ## Failure recovery
 
 Every failure is visible on the status page (`/status`), in `ops.py status` or
 in a log line (`logs/worker.log`, `logs/app.log`, `logs/launchd.log`). Nothing
-is ever replayed: slots of a gap are recorded `missed`.
+is ever replayed. After a gap (worker stopped, Mac off or asleep) the
+15-minute rule applies: a slot 15 minutes late or more is recorded `missed`,
+a younger one runs once when the worker starts again.
 
 | # | Case | How it shows | Steps | Expected result |
 |---|---|---|---|---|
-| 1 | Worker stopped | `Worker stopped` on the status page; `worker stopped` in `ops.py status` | Read the end of `logs/worker.log`; `venv/bin/python scripts/ops.py start worker` | `started worker (pid N)`; the gap's slots are `missed`, never replayed |
-| 2 | Worker not responding | `Worker not responding` (heartbeat older than 60 s) while `ops.py status` says `worker running` | `venv/bin/python scripts/ops.py stop worker`, again if it says `is still stopping`; as a last resort `kill -9 <pid>`; then `venv/bin/python scripts/ops.py start worker` | `Worker running`; runs left `running` by the killed worker become `interrupted` |
+| 1 | Worker stopped | `Worker stopped` on the status page; `worker stopped` in `ops.py status` | Read the end of `logs/worker.log`; `venv/bin/python scripts/ops.py start worker` | `started worker (pid N)`; the gap's slots 15 minutes late or more are `missed`, never replayed; younger ones run once at the restart |
+| 2 | Worker not responding | `Worker not responding` (heartbeat older than 60 s) while `ops.py status` says `worker running` | `venv/bin/python scripts/ops.py stop worker`, again if it says `is still stopping` (a worker finishing long runs after a stop writes no heartbeat, so the page says `Worker not responding` while it drains); as a last resort `kill -9 <pid>`; then `venv/bin/python scripts/ops.py start worker` | `Worker running`; runs left `running` by the killed worker become `interrupted` |
 | 3 | App down | The page does not load; `app stopped` in `ops.py status` | `venv/bin/python scripts/ops.py start app` | `started app (pid N)`; the pages load |
-| 4 | Reboot or power cut | `ops.py status` after logging in | Log in; the LaunchAgent runs `ops.py start`; check `venv/bin/python scripts/ops.py status`, else `venv/bin/python scripts/ops.py start`; read `logs/launchd.log` | Both running; the slots while it was off are `missed` |
+| 4 | Reboot or power cut | `ops.py status` after logging in | Log in; the LaunchAgent runs `ops.py start`; check `venv/bin/python scripts/ops.py status`, else `venv/bin/python scripts/ops.py start`; read `logs/launchd.log` | Both running; the slots while it was off are `missed` (15-minute rule, as 1) |
 | 5 | Mac slept | As 1, a gap of `missed` runs | As 1, then fix the settings in "Sleep and power" | As 1 |
 | 6 | Market data failures | Data failures card (`missing_quote`, `stale_quote`, stale snapshots); `Alpaca keys missing` in `logs/worker.log` | Check `ALPACA_KEY1`/`ALPACA_SECRET1` in `.env` and Alpaca's status page; after a `.env` change `ops.py stop worker` and `ops.py start worker` | New runs fill again; the failed ones are not replayed |
 | 7 | Model failures | Model failures card (`missing_key`, `provider_error`, `timeout`) | Check the key in `.env` (restart the worker after a change); a provider out for days is a model swap: edit `config/models.toml` in the development checkout and release it with a `model` changelog entry | New decisions are `ok` |
 | 8 | SEC failures | The oversold scan report shows `no_user_agent` or `sec_error` and oversold buys nothing | Set `SEC_USER_AGENT` in `.env` to a name and an email; `ops.py stop worker`, `ops.py start worker` | The next scan has quality scores |
-| 9 | Database damaged or lost | `sqlite3.DatabaseError` or `database disk image is malformed` in a log or a page; the database file missing | `venv/bin/python scripts/ops.py stop`; `venv/bin/python scripts/season.py restore <newest backup>`; `venv/bin/python scripts/ops.py start`; a `restore` changelog entry, released by the Release procedure, naming the lost window | `restored ...`; trades and runs after the backup are lost and their slots are recorded `missed`; the replaced database is in `data/archive/` |
+| 9 | Database damaged or lost | `sqlite3.DatabaseError` or `database disk image is malformed` in a log or a page; the database file missing | `venv/bin/python scripts/ops.py stop`; `venv/bin/python scripts/season.py restore <newest backup>`; `venv/bin/python scripts/ops.py start`; a `restore` changelog entry, released by the Release procedure, naming the lost window | `restored ...`; trades and runs after the backup are lost; at the start their slots 15 minutes late or more are recorded `missed` (younger ones run once); the replaced database is in `data/archive/` |
 | 10 | Backup failed or overdue | `backup failed` in `logs/worker.log`; `Backup overdue` on the status page | Free disk space; `venv/bin/python scripts/season.py backup` | `backup data/backups/...`; the badge clears |
 | 11 | Schema version mismatch after an update | `database schema version is N, this code expects M` | Roll back to the previous tag (Release, rollback) | The worker starts again |
 | 12 | A second worker started by mistake | `another worker is running` | Nothing to do: it was refused | One worker runs |
@@ -205,9 +217,11 @@ stop`): it refuses while a worker holds the database.
 
 From 2027-01-01 the rules are frozen (PLAN rule 6): the season clone changes
 only by this procedure, and every release has a changelog entry. A release
-must not change `SCHEMA_VERSION` (`engine/ledger.py`) during the season. Tags
-are `season-2027-r1`, `season-2027-r2`, ...; the launch tag is
-`season-2027-r1`, made before 2027-01-01.
+must not change `SCHEMA_VERSION` (`engine/ledger.py`) during the season. Season
+tags are `season-2027-r1`, `season-2027-r2`, ...; the launch tag is
+`season-2027-r1`, made before 2027-01-01. During the dry run use
+`season-2027-dry1`, `season-2027-dry2`, ... in the same steps instead, and skip
+step 2 (no changelog entry before the freeze).
 
 In the development checkout:
 
@@ -248,7 +262,11 @@ In the season clone:
    venv/bin/python scripts/season.py backup
    ```
 
-   Wait for `backup data/backups/...`.
+   Wait for `backup data/backups/...`. The first release into a clone whose
+   code is older than this procedure (the test clone before its first dry-run
+   tag) has no `backup` command: it prints `invalid choice: 'backup'` and exits
+   2. Then go on, and run this backup command after step 8 instead, before
+   step 9 (the new code backs up the same database; nothing runs in between).
 7. Check the clone has no local changes:
 
    ```bash
@@ -290,12 +308,31 @@ In the season clone:
     new entry.
 
 Rollback, when the tests or preflight fail or the worker stops with `database
-schema version is N, this code expects M`: check out the previous tag,
-reinstall and start. Never run `season.py reset` on the real season.
+schema version is N, this code expects M`: stop, check out the previous tag,
+reinstall and start. Never run `season.py reset` on the real season. First
+stop both (the app may already run the rejected release):
+
+```bash
+venv/bin/python scripts/ops.py stop
+```
+
+Go on only once it prints `stopped` or `is not running` for both the worker
+and the app; if it says `is still stopping`, run it again. Then check out the
+previous tag (here `season-2027-r1`):
 
 ```bash
 git checkout --detach season-2027-r1
+```
+
+Wait for `HEAD is now at ...`. Then reinstall:
+
+```bash
 venv/bin/pip install -r requirements.txt
+```
+
+Wait for it to end without an error. Then start:
+
+```bash
 venv/bin/python scripts/ops.py start
 ```
 
