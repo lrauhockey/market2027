@@ -230,8 +230,27 @@ table.data td.error-text {
 
 .line + .line,
 .table-wrap + .line,
+.table-wrap + .muted,
+.muted + .line,
+.line + .muted,
 .measures + h3 {
   margin-top: 8px;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A competitor id on its own line, never broken inside. */
+.id {
+  display: block;
+  white-space: nowrap;
+}
+
+/* A time that wraps only between its date and its clock time (spans .nowrap). */
+table.data td.when {
+  white-space: normal;
+  min-width: calc(10ch + 16px);
 }
 
 .changes {
@@ -347,5 +366,13 @@ table.data td.error-text {
   table.data td.name {
     min-width: 0;
     max-width: 140px;
+  }
+
+  table.data td.who {
+    max-width: none;
+  }
+
+  table.data td.error-text.wide {  /* status page: shorter rows for long errors */
+    min-width: 240px;
   }
 }

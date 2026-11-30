@@ -276,8 +276,8 @@ def test_outside_text_is_escaped_and_wraps(s):
     html = s.page()
     assert "<script>" not in html and "<b>X" not in html and "<i>m" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert f'<td class="error-text">&lt;script&gt;alert(1)&lt;/script&gt; {TOKEN}' in html
-    assert f'<td class="error-text">&lt;script&gt;bad&lt;/script&gt; {TOKEN}' in html
+    assert f'<td class="error-text wide">&lt;script&gt;alert(1)&lt;/script&gt; {TOKEN}' in html
+    assert f'<td class="error-text wide">&lt;script&gt;bad&lt;/script&gt; {TOKEN}' in html
     css = (ROOT / "static" / "css" / "base.css").read_text()
     assert re.search(r"td\.error-text\s*\{[^}]*overflow-wrap:\s*anywhere", css)
     assert html.count('class="table-wrap"') == html.count("<table")
@@ -402,3 +402,29 @@ def test_the_committed_changelog_reads(s):
     assert found["error"] is None
     assert all("raw" not in e for e in found["entries"])
     assert os.path.exists(CHANGELOG)
+
+
+# ---- round 2: read errors ----
+
+def test_an_unreadable_backup_folder_is_an_error_line_in_its_card(s):
+    s.tables()
+    folder = s.tmp / "backups"
+    folder.mkdir()
+    (folder / "2027-20270107T220000Z.db").write_bytes(b"x")
+    (folder / "2027-20270107T220000Z.toml").mkdir()  # reading it raises IsADirectoryError
+    html = s.page()
+    backups = card(html, "backups")
+    assert '<p class="error-line">error: [Errno 21] Is a directory:' in backups
+    assert "Traceback" not in html and "No errors" in html and "Worker stopped" in html
+
+
+def test_a_database_of_another_season_is_500_as_on_the_leaderboard(s, tmp_path):
+    dev = tmp_path / "dev.db"
+    init_season(dev, load_season(ROOT / "config" / "season-dev.toml"))
+    client = create_app(lambda: NOW, db_path=dev, season_file=s.season_file).test_client()
+    for url in ("/", "/status"):
+        response = client.get(url)
+        page = response.get_data(as_text=True)
+        assert response.status_code == 500, url
+        assert (f'<p class="error-line">error: database {dev} has no competitor &#39;ai-claude-stocks&#39;;'
+                " check --db and --season</p>") in page

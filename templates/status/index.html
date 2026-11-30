@@ -4,18 +4,20 @@
 
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info", "stale": "warning"} %}
+{# A time that wraps only between its date and its clock time. #}
+{% macro when(value) %}{% if value is none %}—{% else %}{% set p = (value|et).rsplit(" ", 2) %}<span class="nowrap">{{ p[0] }}</span> <span class="nowrap">{{ p[1] }} {{ p[2] }}</span>{% endif %}{% endmacro %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% set w = page.worker %}
 <div class="card worker">
   <h2>Worker</h2>
 {% if w.state == "running" %}
-  <p><span class="badge badge-success">Worker running</span> pid <span class="mono" data-col="pid">{{ w.pid }}</span>, last heartbeat <span class="mono" data-col="heartbeat">{{ w.at|et }}</span></p>
+  <p class="line"><span class="badge badge-success">Worker running</span> pid <span class="mono" data-col="pid">{{ w.pid }}</span>, last heartbeat <span class="mono nowrap" data-col="heartbeat">{{ w.at|et }}</span></p>
 {% elif w.state == "not_responding" %}
-  <p><span class="badge badge-danger">Worker not responding</span>
-  {% if w.unreadable %}heartbeat unreadable{% else %}last heartbeat <span class="mono" data-col="heartbeat">{{ w.at|et }}</span> (pid <span class="mono">{{ w.pid }}</span>){% endif %}</p>
+  <p class="line"><span class="badge badge-danger">Worker not responding</span>
+  {% if w.unreadable %}heartbeat unreadable{% else %}last heartbeat <span class="mono nowrap" data-col="heartbeat">{{ w.at|et }}</span> (pid <span class="mono">{{ w.pid }}</span>){% endif %}</p>
 {% else %}
-  <p><span class="badge badge-warning">Worker stopped</span> No heartbeat file: start it with venv/bin/python scripts/ops.py start worker</p>
+  <p class="line"><span class="badge badge-warning">Worker stopped</span> No heartbeat file: start it with venv/bin/python scripts/ops.py start worker</p>
 {% endif %}
 </div>
 
@@ -28,15 +30,15 @@
       <tbody>
 {% for r in page.runs %}
         <tr data-competitor="{{ r.competitor_id }}">
-          <td class="name">{{ r.name }} <span class="secondary mono">{{ r.competitor_id }}</span>{% if not r.implemented %} <span class="badge badge-muted">not implemented</span>{% endif %}</td>
+          <td class="name who">{{ r.name }} <span class="secondary mono id">{{ r.competitor_id }}</span>{% if not r.implemented %} <span class="badge badge-muted">not implemented</span>{% endif %}</td>
 {% if r.last %}
-          <td class="mono" data-col="last">{{ r.last.slot_at|et }}</td><td data-col="last_schedule">{{ r.last.schedule }}</td>
+          <td class="mono when" data-col="last">{{ when(r.last.slot_at) }}</td><td data-col="last_schedule">{{ r.last.schedule }}</td>
           <td data-col="last_status"><span class="badge badge-{{ badges.get(r.last.status, 'muted') }}">{{ r.last.status }}</span></td>
 {% else %}
           <td class="muted" data-col="last">No run yet</td><td>—</td><td>—</td>
 {% endif %}
 {% if r.next %}
-          <td class="mono" data-col="next">{{ r.next[0]|et }}</td><td data-col="next_schedule">{{ r.next[1] }}</td>
+          <td class="mono when" data-col="next">{{ when(r.next[0]) }}</td><td data-col="next_schedule">{{ r.next[1] }}</td>
 {% else %}
           <td data-col="next">—</td><td>—</td>
 {% endif %}
@@ -45,15 +47,17 @@
       </tbody>
     </table>
   </div>
-  <p class="line">Next valuation snapshot: <span class="mono" data-col="next_valuation">{{ v.next|et }}</span></p>
-  <p class="line">Latest valuation snapshot: {% if v.latest %}<span class="mono" data-col="latest_valuation">{{ v.latest.at|et }}</span> <span class="badge badge-{{ badges.get(v.latest.status, 'muted') }}">{{ v.latest.status }}</span>{% else %}<span class="muted">No snapshot yet</span>{% endif %}</p>
+  <p class="line">Next valuation snapshot: <span class="mono nowrap" data-col="next_valuation">{{ v.next|et }}</span></p>
+  <p class="line">Latest valuation snapshot: {% if v.latest %}<span class="mono nowrap" data-col="latest_valuation">{{ v.latest.at|et }}</span> <span class="badge badge-{{ badges.get(v.latest.status, 'muted') }}">{{ v.latest.status }}</span>{% else %}<span class="muted">No snapshot yet</span>{% endif %}</p>
 </div>
 
 {% set b = page.backups %}
 <div class="card backups">
   <h2>Backups</h2>
-{% if b.at %}
-  <p class="line">Newest backup: <span class="mono" data-col="backup_at">{{ b.at|et }}</span></p>
+{% if b.error %}
+  <p class="error-line">{{ b.error }}</p>
+{% elif b.at %}
+  <p class="line">Newest backup: <span class="mono nowrap" data-col="backup_at">{{ b.at|et }}</span></p>
   <p class="line mono" data-col="backup_path">{{ b.path }}</p>
 {% else %}
   <p class="muted">No backup yet</p>
@@ -68,13 +72,13 @@
 {% if page.errors %}
   <div class="table-wrap" tabindex="0" role="region" aria-label="Run errors table">
     <table class="data errors-table">
-      <thead><tr><th>Time</th><th>Competitor</th><th>Schedule</th><th>Status</th><th>Error</th></tr></thead>
+      <thead><tr><th>Time · competitor</th><th>Schedule</th><th>Status</th><th>Error</th></tr></thead>
       <tbody>
 {% for e in page.errors %}
         <tr data-row="error">
-          <td class="mono">{{ e.created_at|et }}</td><td class="mono">{{ e.competitor_id }}</td><td>{{ e.schedule }}</td>
+          <td class="mono when">{{ when(e.created_at) }} <span class="id">{{ e.competitor_id }}</span></td><td>{{ e.schedule }}</td>
           <td><span class="badge badge-{{ badges.get(e.status, 'muted') }}">{{ e.status }}</span></td>
-          <td class="error-text">{{ e.error or "—" }}</td>
+          <td class="error-text wide">{{ e.error or "—" }}</td>
         </tr>
 {% endfor %}
       </tbody>
@@ -99,11 +103,11 @@
   <h3>Rejected orders</h3>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Orders rejected for market data table">
     <table class="data">
-      <thead><tr><th>Time</th><th>Competitor</th><th>Schedule</th><th>Symbol</th><th>Asset class</th><th>Reason</th></tr></thead>
+      <thead><tr><th>Time · competitor</th><th>Schedule</th><th>Symbol</th><th>Asset class</th><th>Reason</th></tr></thead>
       <tbody>
 {% for o in d.orders %}
         <tr data-row="data-order">
-          <td class="mono">{{ o.created_at|et }}</td><td class="mono">{{ o.competitor_id }}</td><td>{{ o.schedule }}</td>
+          <td class="mono when">{{ when(o.created_at) }} <span class="id">{{ o.competitor_id }}</span></td><td>{{ o.schedule }}</td>
           <td class="mono error-text">{{ o.symbol }}</td><td>{{ o.asset_class }}</td>
           <td><span class="badge badge-warning">{{ o.reject_reason }}</span></td>
         </tr>
@@ -120,7 +124,7 @@
       <tbody>
 {% for s in d.snapshots %}
         <tr data-row="data-snapshot">
-          <td class="mono">{{ s.at|et }}</td><td><span class="badge badge-warning">{{ s.status }}</span></td><td>{{ s.trigger }}</td>
+          <td class="mono when">{{ when(s.at) }}</td><td><span class="badge badge-warning">{{ s.status }}</span></td><td>{{ s.trigger }}</td>
         </tr>
 {% endfor %}
       </tbody>
@@ -153,14 +157,14 @@
   <h3>Newest failed calls</h3>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Failed model calls table">
     <table class="data">
-      <thead><tr><th>Time</th><th>Competitor</th><th>Slot</th><th>Provider</th><th>Model</th><th>Outcome</th><th>Error</th></tr></thead>
+      <thead><tr><th>Time · competitor</th><th>Slot</th><th>Provider</th><th>Model</th><th>Outcome</th><th>Error</th></tr></thead>
       <tbody>
 {% for f in m.failures %}
         <tr data-row="model-failure">
-          <td class="mono">{{ f.created_at|et }}</td><td class="mono">{{ f.competitor_id }}</td><td class="mono">{{ f.slot }}</td>
+          <td class="mono when">{{ when(f.created_at) }} <span class="id">{{ f.competitor_id }}</span></td><td class="mono">{{ f.slot }}</td>
           <td>{{ f.provider }}</td><td class="mono error-text">{{ f.model }}</td>
           <td><span class="badge badge-danger">{{ f.outcome }}</span></td>
-          <td class="error-text">{{ f.error or "—" }}</td>
+          <td class="error-text wide">{{ f.error or "—" }}</td>
         </tr>
 {% endfor %}
       </tbody>

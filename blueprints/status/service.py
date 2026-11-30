@@ -112,11 +112,16 @@ def _valuations(conn, tables, season, now):
 
 
 def _backups(db_path, season_file, season, now):
-    path = latest_backup(db_path, season_file)
+    """The newest backup; a folder or file that cannot be read is one `error:` line in the card."""
+    try:
+        path = latest_backup(db_path, season_file)
+    except OSError as exc:  # an unreadable backups folder or .toml: the rest of the page still shows
+        return {"path": None, "at": None, "overdue": False,
+                "error": _printable(" ".join(f"error: {exc}".split()))}
     at = None if path is None else backup_time(path)
     since = at or season.start.astimezone(UTC)
     overdue = now >= season.start.astimezone(UTC) and now - since > BACKUP_LIMIT
-    return {"path": None if path is None else _printable(str(path)), "at": at, "overdue": overdue}
+    return {"path": None if path is None else _printable(str(path)), "at": at, "overdue": overdue, "error": None}
 
 
 def _errors(conn, tables):
@@ -153,6 +158,10 @@ def status_page(db_path, season_file, season, clock):
     """Everything the status page shows."""
     now = _utc_now(clock)
     with closing(connect(db_path)) as conn:
+        ids = {row[0] for row in conn.execute("SELECT id FROM competitors")}
+        for c in season.competitors:  # the same check and message as engine.metrics (the leaderboard)
+            if c.id not in ids:
+                raise ValueError(f"database {db_path} has no competitor {c.id!r}; check --db and --season")
         tables = _tables(conn)
         runs = _runs(conn, tables, season, now)
         valuations = _valuations(conn, tables, season, now)
