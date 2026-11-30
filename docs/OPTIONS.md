@@ -169,28 +169,57 @@ the shares:
   changes nothing, shares included. Such splits are rare for $20 to $150 large
   caps. This is a known limit (wheel spec Assumption 8), open for the owner to
   confirm or to ask for deliverable-adjusted contracts. Apply such a split
-  with the procedure below.
+  as the table below says.
 - A split with no option open behaves exactly as before. The `quote`, when
   given, must be a stock quote of `symbol` with a `Decimal` or int price above
   0 (never a float or bool), or the split raises and changes nothing.
 
-**A split that takes effect after an option's expiry** must wait until that
-option has settled, whatever its ratio. Settlement compares the expiry day's
-raw (pre-split) close with the contract's strike. `apply_split` accepts a
-whole forward split of an expired but unsettled option and moves its strike
-(a 2-for-1 turns the 45 put into a 22.50 put). An assigned put would then
-settle `expired`. Use the procedure below for it too.
+**Why the order matters.** Settlement compares the expiry day's raw close with
+the contract's strike as the ledger holds it. That is right only when both are
+on the same side of the split:
+- A refused split that took effect **on or before** the expiry day leaves the
+  strike pre-split while the raw close is post-split. `settle_due` (the
+  runner's settlement) can then give the wrong outcome. For example, after a
+  3-for-2 a close of 32.00 (48.00 pre-split) settles the 45 put `assigned`
+  instead of `expired`.
+- A split that takes effect **after** the expiry day but is applied before the
+  option settles moves the strike while the raw close is still pre-split.
+  `apply_split` accepts a whole forward split of an expired but unsettled
+  option, so a 2-for-1 turns the 45 put into a 22.50 put and an assigned put
+  would settle `expired`.
 
-### Applying a split after an option settles
-The runner settles an expired option at the wheel's next real run, and the
-same run lets the wheel sell a new option on the same stock at once (`sell_put`
-after a worthless expiry, `sell_call` after an assignment). After that run the
-split is refused again. So settle by hand while the worker is stopped, between
-the expiry day's close (16:00 New York) and the next trading day's 09:30
-`checks` run. Do it in the evening: a slot the stopped worker misses by 15
-minutes or more is recorded `missed` and never replayed (`docs/RUNNER.md`).
+The ledger cannot undo a settlement. If the runner has already settled an
+option on the wrong side of a split, its outcome stands. These commands cannot
+correct it; that is left to the owner.
+
+### Applying a split while the wheel holds options
+In the table, E is the open option's expiry day, N is the first trading day
+after E, and S is the split's effective date (the first session at post-split
+prices). The runner settles at the wheel's 09:30 `checks` run on N. That same
+run can at once sell a new option on the stock (`sell_put` after a worthless
+expiry, `sell_call` after an assignment), and a non-whole split is then
+refused again. So every case that settles by hand does it with the worker
+stopped, in the evening of E (after 16:00 New York), before the 09:30 run on
+N. A slot the stopped worker misses by 15 minutes or more is recorded `missed`
+and never replayed (`docs/RUNNER.md`), so do not wait for the morning.
+
+| Split | Effective date | What to do |
+| --- | --- | --- |
+| Any, no option open on the stock | any | Step 4 alone, on S. |
+| Whole forward | S on or before E | Step 4 alone, on S, before 09:30. The option is adjusted, and settlement on E is right. |
+| Any | S = N | Evening of E: steps 1, 2, 3, 4, 5. The raw close of E is pre-split, as is the strike. |
+| Not whole | S on or before E | Evening of E: steps 1, 2, 3b, 4, 5. Step 3b settles on pre-split terms. Until then the ledger holds the shares unsplit, for every competitor. |
+| Not whole | S after N | The runner settles correctly on N. If it sold a new option on the stock before S, that option has pre-split terms: follow the row above at its expiry. Otherwise step 4 alone, on S. |
+
+If the worker was not stopped and the runner settled an option after a
+non-whole split that took effect on or before its expiry day, see the
+paragraph above: it cannot be corrected with these commands. The same holds
+when the runner then sold a new option at post-split prices against unsplit
+shares. Do not apply the split a second time to shares that were assigned at a
+post-split strike: leave the case to the owner.
+
 The commands use the active season (`SEASON` in `.env`). The examples use XYZ,
-a 1-for-2 split and a post-split price of 90.00.
+the put `XYZ270125P00045000` and a 3-for-2 split.
 
 1. Stop the worker. It prints `stopped worker (pid N)` or `worker is not
    running`.
@@ -205,8 +234,8 @@ venv/bin/python scripts/ops.py stop worker
 venv/bin/python scripts/ops.py status worker
 ```
 
-3. Settle the wheel's due options. This uses the same code and the same raw
-   daily close as the runner, and places no other order.
+3. (S = N only.) Settle the wheel's due options. This uses the same code and
+   the same raw daily close as the runner, and places no other order.
 
 ```bash
 venv/bin/python - <<'EOF'
@@ -242,6 +271,55 @@ EOF
      again.
    - Before the expiry day's 16:00 close nothing is due: `settled: {}` with no
      warning. Wait for the close.
+
+3b. (A non-whole split effective on or before E only.) Settle each of the
+   wheel's options on the stock that expired on E, one at a time, on
+   pre-split terms. The command reads the raw close of E and converts it to
+   pre-split terms (close x numerator / denominator: 32.00 x 3 / 2 = 48.00).
+   Then it settles with `Ledger.settle_option`. Change the contract and the
+   ratio.
+
+```bash
+venv/bin/python - <<'EOF'
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import config
+from engine.ledger import Ledger
+from engine.options import parse_contract
+from engine.season import load_season, season_paths
+from marketdata.calendar import MarketCalendar
+from worker import build_market_data
+
+CONTRACT, NUMERATOR, DENOMINATOR = "XYZ270125P00045000", 3, 2
+
+
+def clock():
+    return datetime.now(UTC)
+
+
+contract = parse_contract(CONTRACT)
+bars = build_market_data(clock).daily_bars([contract.underlying], "stock", contract.expiry, contract.expiry,
+                                           adjustment="raw")
+close = next(b.close for b in bars[contract.underlying] if b.day == contract.expiry)
+pre_split = close * NUMERATOR / DENOMINATOR
+print("raw close:", close, "pre-split:", pre_split)
+season_file, db = season_paths(config.SEASON)
+ledger = Ledger(db, load_season(season_file), MarketCalendar(), clock)
+print("settled:", ledger.settle_option("wheel", CONTRACT, pre_split))
+ledger.close()
+EOF
+```
+
+   It prints the raw and pre-split closes, then `settled: assigned`,
+   `called_away` or `expired`, compared with the pre-split strike. The command
+   stops with an error and changes nothing in two cases:
+   - before 16:00 on E, a `ValueError` from `settle_option`;
+   - with no raw bar for E yet, a `KeyError` or `StopIteration`.
+
+   Run it again later. `settled: None` means the option is no longer open:
+   it was already settled. Check how in the journal: if the runner settled it,
+   see the paragraph above.
 4. Apply the split. The quote is the stock's price **after** the split. It pays
    cash in lieu of a fraction of a share; a whole forward split with no
    fraction may pass `None` instead. Change the symbol, ratio and price.
@@ -264,7 +342,7 @@ def clock():
 
 season_file, db = season_paths(config.SEASON)
 ledger = Ledger(db, load_season(season_file), MarketCalendar(), clock)
-ledger.apply_split("XYZ", 1, 2, Quote("XYZ", "stock", Decimal("90.00"), None, None, clock(), "manual"))
+ledger.apply_split("XYZ", 3, 2, Quote("XYZ", "stock", Decimal("32.00"), None, None, clock(), "manual"))
 print("positions:", [(p["symbol"], str(p["quantity"])) for p in ledger.positions("wheel")])
 ledger.close()
 EOF
@@ -272,18 +350,12 @@ EOF
 
    It prints the wheel's positions with the split shares. A `ValueError`
    naming a contract means an option on the stock is still open: no change was
-   made. Settle it (step 3), or follow the case below.
+   made. Settle it (step 3 or 3b, as the table says) and run this step again.
 5. Start the worker. It prints `started worker (pid N), log ...`.
 
 ```bash
 venv/bin/python scripts/ops.py start worker
 ```
-
-**If a new option on the stock is already open** (the settling run happened
-before the split could be applied), the split cannot be applied yet. Leave the
-worker running. Repeat the procedure in the evening of that option's expiry
-day, before the next trading day's 09:30 run. Until then the ledger holds the
-shares unsplit and the wheel works on pre-split numbers.
 
 Fewer than 100 shares in a call-phase cycle come only from a reverse split
 applied after settlement, for example 1-for-2 of 100 shares leaves 50. The

@@ -443,6 +443,42 @@ def test_whole_split_before_settlement_misjudges_the_assignment(tmp_path):
         led.close()
 
 
+def test_split_refused_before_the_expiry_misjudges_the_runners_settlement(tmp_path):
+    # docs/OPTIONS.md: after a refused 3-for-2, the raw close 32.00 is 48.00 pre-split, yet the 45 put is assigned.
+    s = Setup(tmp_path)
+    open_put(s)
+    s.data.set_bars("XYZ", [close_bar(date(2027, 1, 25), "32.00")])
+    led = s.ledger()
+    try:
+        with pytest.raises(ValueError, match=PUT):
+            led.apply_split("XYZ", 3, 2, Quote("XYZ", "stock", D("33.00"), None, None, s.clock.now, "fake"))
+        s.clock.now = EXPIRY_EVENING
+        assert settle_due(led, s.data, W, s.clock()) == {PUT: "assigned"}
+    finally:
+        led.close()
+
+
+def test_split_before_the_expiry_settled_by_hand_on_pre_split_terms(tmp_path):
+    # The docs/OPTIONS.md step 3b: settle_option with close x numerator / denominator, then the split.
+    s = Setup(tmp_path)
+    open_put(s)
+    s.data.set_bars("XYZ", [close_bar(date(2027, 1, 25), "32.00")])
+    s.clock.now = EXPIRY_EVENING
+    led = s.ledger()
+    try:
+        close = s.data.daily_bars(["XYZ"], "stock", date(2027, 1, 25), date(2027, 1, 25), adjustment="raw")["XYZ"][0].close
+        assert led.settle_option(W, PUT, close * 3 / 2) == "expired"
+        led.apply_split("XYZ", 3, 2, Quote("XYZ", "stock", D("32.00"), None, None, s.clock.now, "fake"))
+    finally:
+        led.close()
+    assert s.held() == {}
+    assert (s.cash(), s.reserved()) == (D("100320.00"), 0)  # the premium is kept
+    s.data.options = {"XYZ270209P00029000": ("0.40", "0.50")}  # target 32.00 x 0.90 = 28.80
+    s.data.stocks["XYZ"] = "32.00"
+    result = s.run("checks", SETTLE1)
+    assert orders(result) == [("XYZ270209P00029000", "option", "sell", 6, "filled")]  # floor(20,000 / 2,900)
+
+
 def test_leftover_shares_are_sold_and_the_cycle_ends(tmp_path):
     s = Setup(tmp_path)
     s.clock.now = CHECK1
