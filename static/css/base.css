@@ -71,6 +71,16 @@ html, body {
   margin-top: 16px;
 }
 
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.nav .brand {
+  font-weight: 600;
+}
+
 .nav a {
   color: var(--text-secondary);
   font-weight: 500;
@@ -212,6 +222,54 @@ table.data td.error-text {
   margin-top: 6px;
 }
 
+/* ---- status page and season changes ---- */
+
+.line {
+  overflow-wrap: anywhere;
+}
+
+.line + .line,
+.table-wrap + .line,
+.table-wrap + .muted,
+.muted + .line,
+.line + .muted,
+.measures + h3 {
+  margin-top: 8px;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A competitor id on its own line, never broken inside. */
+.id {
+  display: block;
+  white-space: nowrap;
+}
+
+/* A model id: wide enough for the longest configured one (33 characters), still wrapping beyond. */
+table.data td.error-text.model {
+  min-width: calc(33ch + 16px);
+}
+
+/* A time that wraps only between its date and its clock time (spans .nowrap). */
+table.data td.when {
+  white-space: normal;
+  min-width: calc(10ch + 16px);
+}
+
+.changes {
+  list-style: none;
+}
+
+.changes li {
+  overflow-wrap: anywhere;
+}
+
+.changes li + li {
+  margin-top: 6px;
+}
+
 /* ---- measures ---- */
 
 .measures {
@@ -313,5 +371,13 @@ table.data td.error-text {
   table.data td.name {
     min-width: 0;
     max-width: 140px;
+  }
+
+  table.data td.who {
+    max-width: none;
+  }
+
+  table.data td.error-text.wide {  /* status page: shorter rows for long errors */
+    min-width: 240px;
   }
 }

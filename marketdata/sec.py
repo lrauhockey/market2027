@@ -125,6 +125,11 @@ class SecClient:
                 result[symbol] = by_cik[cik]
         return result
 
+    def tickers(self, now):
+        """{ticker: 10-digit CIK} from a fresh cache entry or one request. Raises SecError
+        (scripts/preflight.py's check; lookups use it through `lookup`)."""
+        return self._tickers(now.astimezone(UTC))
+
     def _tickers(self, now):
         """{ticker: 10-digit CIK} from a fresh cache entry or one request."""
         cached = self._read(TICKERS_KEY, now)

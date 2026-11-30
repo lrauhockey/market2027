@@ -5,9 +5,11 @@ caller passes the season, the database path and the clock; nothing here loads a
 season file. The rules are in docs/LEADERBOARD.md.
 """
 import json
+import re
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 
 from engine import metrics
 from engine.ledger import Ledger, connect
@@ -180,6 +182,45 @@ def leaderboard_page(db_path, season, clock):
         "rows": _rows(season, board, missed),
         "chart": chart(season, history, [c.id for c in season.competitors]),
     }
+
+# ---- season changes ----
+
+CHANGE = re.compile(r"- (\d{4}-\d{2}-\d{2}) (\S+) (launch|fix|model|restore): (\S.*)")
+SECTION = re.compile(r"#{1,2} ")
+
+
+def season_changes(path):
+    """The `## Entries` of docs/CHANGELOG-season.md: {"entries": readable ones newest first,
+    then unreadable `- ` lines in file order, "error": one `error:` line or None}.
+
+    A missing file has no entries. The file is only read.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"entries": [], "error": None}
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"entries": [], "error": " ".join(f"error: {exc}".split())}
+    readable, unreadable = [], []
+    inside = False
+    for index, line in enumerate(text.splitlines()):
+        if SECTION.match(line):
+            inside = line.strip() == "## Entries"
+            continue
+        if not inside or not line.startswith("- "):
+            continue
+        line = line.rstrip()
+        match = CHANGE.fullmatch(line)
+        try:
+            day = date.fromisoformat(match[1]) if match else None
+        except ValueError:
+            day = None
+        if day is None:
+            unreadable.append({"raw": line})
+        else:
+            readable.append({"date": day, "tag": match[2], "kind": match[3], "text": match[4], "index": index})
+    readable.sort(key=lambda e: (e["date"], e["index"]), reverse=True)
+    return {"entries": readable + unreadable, "error": None}
 
 # ---- competitor page ----
 

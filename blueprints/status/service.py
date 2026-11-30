@@ -1,0 +1,180 @@
+"""What the status page shows: the worker, the runs, the backups and the recorded failures.
+
+Read-only, like the leaderboard (docs/LEADERBOARD.md "Read-only"): plain SELECTs
+on `engine.ledger.connect`, the heartbeat file read as text and the backup
+folder listed. No table, row, file or lock is created or taken: the worker is
+judged by its heartbeat file, never by `worker_lock_holder`. The registry is
+built only to read the strategies' schedules: no strategy runs, and no market
+data or model is called. The caller passes the season, its file, the database
+and the clock.
+"""
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from blueprints.leaderboard.service import _printable, _tables, _utc_now
+from engine.backup import backup_time, latest_backup
+from engine.ledger import connect
+from engine.registry import build_registry
+from engine.schedule import slots
+from engine.season import heartbeat_path
+from engine.valuation import valuation_slots
+from marketdata.calendar import MarketCalendar
+
+HEARTBEAT_LIMIT = timedelta(seconds=60)  # four ticks
+BACKUP_LIMIT = timedelta(hours=26)
+LOOKAHEAD = timedelta(days=35)
+LIMIT = 20
+DATA_FAILURES = ("missing_quote", "stale_quote")
+SNAPSHOT_FAILURES = ("stale", "missed")
+
+
+def _clean(row):
+    """A row as a dict, its outside text made encodable (a lone surrogate is shown escaped)."""
+    return {k: _printable(v) if isinstance(v, str) else v for k, v in row.items()}
+
+
+def _dicts(conn, sql, params=()):
+    cursor = conn.execute(sql, params)
+    names = [d[0] for d in cursor.description]
+    return [_clean(dict(zip(names, row, strict=True))) for row in cursor.fetchall()]
+
+
+def worker_state(path, now):
+    """`running`, `not_responding` or `stopped` from the heartbeat file, with its time and pid."""
+    try:
+        text = Path(path).read_text(encoding="ascii")
+    except FileNotFoundError:
+        return {"state": "stopped", "at": None, "pid": None, "unreadable": False}
+    except (OSError, UnicodeDecodeError):
+        return {"state": "not_responding", "at": None, "pid": None, "unreadable": True}
+    parts = text.split()
+    at = None
+    if len(parts) == 2 and parts[1].isdigit():
+        try:
+            at = datetime.fromisoformat(parts[0])
+        except ValueError:
+            at = None
+    if at is None or at.tzinfo is None or at.utcoffset() is None:
+        return {"state": "not_responding", "at": None, "pid": None, "unreadable": True}
+    at = at.astimezone(UTC)
+    state = "running" if now - at <= HEARTBEAT_LIMIT else "not_responding"
+    return {"state": state, "at": at, "pid": int(parts[1]), "unreadable": False}
+
+
+def next_slot(schedules, calendar, season, now):
+    """(slot time, schedule name) of the earliest slot in [max(now, start), end), up to LOOKAHEAD ahead, or None."""
+    low = max(now, season.start.astimezone(UTC))
+    high = min(season.end.astimezone(UTC), low + LOOKAHEAD)
+    best = None
+    if low < high:
+        for schedule in schedules:
+            found = slots(schedule, calendar, low, high)
+            if found and (best is None or found[0] < best[0]):
+                best = (found[0], schedule.name)
+    return best
+
+
+def _runs(conn, tables, season, now):
+    registry = build_registry(season)
+    calendar = MarketCalendar()
+    rows = []
+    for entry in registry.entries():
+        last = None
+        if "runs" in tables:
+            found = _dicts(conn, "SELECT schedule, slot_at, status FROM runs WHERE competitor_id = ?"
+                           " AND slot_at IS NOT NULL ORDER BY slot_at DESC, id DESC LIMIT 1", (entry.competitor_id,))
+            last = found[0] if found else None
+        upcoming = None
+        if entry.implemented:
+            upcoming = next_slot(registry.strategy(entry.competitor_id).schedules, calendar, season, now)
+        rows.append({"competitor_id": entry.competitor_id, "name": entry.name, "implemented": entry.implemented,
+                     "last": last, "next": upcoming})
+    return rows
+
+
+def _valuations(conn, tables, season, now):
+    low = max(now, season.start.astimezone(UTC))
+    high = min(season.end.astimezone(UTC) + timedelta(microseconds=1), low + LOOKAHEAD)
+    upcoming = valuation_slots(season, low, high) if low < high else []
+    result = {"next": upcoming[0] if upcoming else None, "latest": None,
+              "counts": dict.fromkeys(SNAPSHOT_FAILURES, 0), "failures": []}
+    if "valuations" in tables:
+        found = _dicts(conn, "SELECT at, status FROM valuations ORDER BY at DESC LIMIT 1")
+        result["latest"] = found[0] if found else None
+        marks = ", ".join("?" * len(SNAPSHOT_FAILURES))
+        result["counts"].update(conn.execute(
+            f"SELECT status, COUNT(*) FROM valuations WHERE status IN ({marks}) GROUP BY status",
+            SNAPSHOT_FAILURES).fetchall())
+        result["failures"] = _dicts(conn, f"SELECT at, status, trigger FROM valuations WHERE status IN ({marks})"
+                                    " ORDER BY at DESC LIMIT ?", (*SNAPSHOT_FAILURES, LIMIT))
+    return result
+
+
+def _backups(db_path, season_file, season, now):
+    """The newest backup; a folder or file that cannot be read is one `error:` line in the card."""
+    try:
+        path = latest_backup(db_path, season_file)
+    except OSError as exc:  # an unreadable backups folder or .toml: the rest of the page still shows
+        return {"path": None, "at": None, "overdue": False,
+                "error": _printable(" ".join(f"error: {exc}".split()))}
+    at = None if path is None else backup_time(path)
+    since = at or season.start.astimezone(UTC)
+    overdue = now >= season.start.astimezone(UTC) and now - since > BACKUP_LIMIT
+    return {"path": None if path is None else _printable(str(path)), "at": at, "overdue": overdue, "error": None}
+
+
+def _errors(conn, tables):
+    if "runs" not in tables:
+        return []
+    return _dicts(conn, "SELECT created_at, competitor_id, schedule, status, error FROM runs"
+                  " WHERE status IN ('error', 'interrupted') ORDER BY id DESC LIMIT ?", (LIMIT,))
+
+
+def _order_failures(conn, tables):
+    counts = dict.fromkeys(DATA_FAILURES, 0)
+    if not {"runs", "run_orders"} <= tables:
+        return counts, []
+    marks = ", ".join("?" * len(DATA_FAILURES))
+    counts.update(conn.execute(f"SELECT reject_reason, COUNT(*) FROM run_orders WHERE reject_reason IN ({marks})"
+                               " GROUP BY reject_reason", DATA_FAILURES).fetchall())
+    rows = _dicts(conn, "SELECT r.created_at, r.competitor_id, r.schedule, o.symbol, o.asset_class, o.reject_reason"
+                  f" FROM run_orders o JOIN runs r ON r.id = o.run_id WHERE o.reject_reason IN ({marks})"
+                  " ORDER BY o.id DESC LIMIT ?", (*DATA_FAILURES, LIMIT))
+    return counts, rows
+
+
+def _model_failures(conn, tables):
+    if "llm_calls" not in tables:
+        return [], []
+    slots_ = _dicts(conn, "SELECT slot, COUNT(*) AS calls, SUM(outcome != 'ok') AS failed FROM llm_calls"
+                    " GROUP BY slot ORDER BY slot")
+    rows = _dicts(conn, "SELECT created_at, competitor_id, slot, provider, model, outcome, error FROM llm_calls"
+                  " WHERE outcome != 'ok' ORDER BY id DESC LIMIT ?", (LIMIT,))
+    return slots_, rows
+
+
+def status_page(db_path, season_file, season, clock):
+    """Everything the status page shows."""
+    now = _utc_now(clock)
+    with closing(connect(db_path)) as conn:
+        ids = {row[0] for row in conn.execute("SELECT id FROM competitors")}
+        for c in season.competitors:  # the same check and message as engine.metrics (the leaderboard)
+            if c.id not in ids:
+                raise ValueError(f"database {db_path} has no competitor {c.id!r}; check --db and --season")
+        tables = _tables(conn)
+        runs = _runs(conn, tables, season, now)
+        valuations = _valuations(conn, tables, season, now)
+        errors = _errors(conn, tables)
+        order_counts, order_failures = _order_failures(conn, tables)
+        model_slots, model_failures = _model_failures(conn, tables)
+    return {
+        "worker": worker_state(heartbeat_path(db_path), now),
+        "runs": runs,
+        "valuations": valuations,
+        "backups": _backups(db_path, season_file, season, now),
+        "errors": errors,
+        "data": {"counts": {**order_counts, **valuations["counts"]}, "orders": order_failures,
+                 "snapshots": valuations["failures"]},
+        "models": {"slots": model_slots, "failures": model_failures},
+    }

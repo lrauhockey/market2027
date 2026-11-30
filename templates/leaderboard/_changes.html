@@ -1,0 +1,19 @@
+{% set kinds = {"launch": "info", "fix": "warning", "model": "info", "restore": "danger"} %}
+<div class="card season-changes">
+  <h2>Season changes</h2>
+{% if changes.error %}
+  <p class="error-line">{{ changes.error }}</p>
+{% elif changes.entries %}
+  <ul class="changes">
+  {% for e in changes.entries %}
+  {% if e.raw is defined %}
+    <li data-row="change"><span class="badge badge-warning">unreadable entry</span> <span class="mono">{{ e.raw }}</span></li>
+  {% else %}
+    <li data-row="change"><span class="mono">{{ e.date.isoformat() }}</span> <span class="mono">{{ e.tag }}</span> <span class="badge badge-{{ kinds[e.kind] }}">{{ e.kind }}</span> {{ e.text }}</li>
+  {% endif %}
+  {% endfor %}
+  </ul>
+{% else %}
+  <p class="muted">No season changes logged</p>
+{% endif %}
+</div>

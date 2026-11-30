@@ -1,7 +1,8 @@
 """Season settings, the active season's files, and creating or resetting a season database.
 
-The real season is config/season.toml with data/season.db. The test season is
-data/season-test.toml, written when it is initialised, with data/test.db.
+The real season is config/season.toml with data/season.db. The test season (the
+dry run) is data/season-test.toml, written when it is initialised, with data/test.db.
+The dev season is config/season-dev.toml with data/dev.db.
 """
 import dataclasses
 import fcntl
@@ -21,6 +22,7 @@ MARKETS = ("stocks", "crypto", "options")
 SEASON_PATHS = {
     "real": ("config/season.toml", "data/season.db"),
     "test": ("data/season-test.toml", "data/test.db"),
+    "dev": ("config/season-dev.toml", "data/dev.db"),
 }
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -100,7 +102,7 @@ def init_season(db_path, season):
 def season_paths(name):
     """(season file, database) of the season named by SEASON, as absolute paths."""
     if name not in SEASON_PATHS:
-        raise ValueError(f"unknown season {name!r}: use test or real")
+        raise ValueError(f"unknown season {name!r}: use dev, test or real")
     season_file, db_path = SEASON_PATHS[name]
     return ROOT / season_file, ROOT / db_path
 
@@ -187,7 +189,7 @@ def init_test_season(season_file, db_path, real_file, now):
 
 
 def init_real_season(db_path, real_file):
-    """Create the real season database from config/season.toml. Refuses an existing file."""
+    """Create the real (or dev) season database from its season file. Refuses an existing file."""
     season = load_season(real_file)
     init_season(db_path, season)
     return season
@@ -214,6 +216,11 @@ def worker_lock(db_path):
         os.close(fd)
         raise
     return fd
+
+
+def heartbeat_path(db_path):
+    """The file the worker rewrites at each tick: `<UTC ISO time> <pid>` (docs/RUNNER.md "Worker")."""
+    return Path(f"{db_path}.worker.heartbeat")
 
 
 def worker_lock_holder(db_path):

@@ -13,9 +13,10 @@ Read `docs/AI-DECISIONS.md` before touching AI strategies or model-picked strate
 Read `docs/OPTIONS.md` before touching options or the wheel: OCC contracts, the ledger's short puts and covered calls, collateral, settlement, splits and valuation (the options feed's limits are in `docs/DATA.md`).
 Read `docs/OVERSOLD.md` before touching the oversold strategy: Williams %R, scan, exits, reports, and the Buffett quality filter on SEC data (SEC limits are in `docs/DATA.md`).
 Congressional trade disclosures (sources checked, the House Clerk source, request rules, the store) are in `docs/CONGRESS-DATA.md`.
-The test season, `SEASON` (test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.
+The test season, `SEASON` (dev, test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.
+Read `docs/RUNBOOK.md` before ops work: the dry run, the launch, sleep and power, failure recovery, the release procedure (tags `season-2027-rN`, `docs/CHANGELOG-season.md`), backups and restore, and `scripts/preflight.py`.
 Valuation snapshots, the SPY benchmark and the leaderboard measures are in `docs/METRICS.md`.
-The read-only leaderboard and competitor pages, their status lines, trade reasons, chart and the sample data command are in `docs/LEADERBOARD.md`.
+The read-only leaderboard, competitor and status (`/status`) pages, their status lines, trade reasons, chart, the Season changes card and the sample data command are in `docs/LEADERBOARD.md`.
 
 Layout: the contest engine (ledger, fills, runner, schedules) lives in `engine/`;
 each strategy lives in `strategies/<name>/` and is registered in
@@ -48,7 +49,10 @@ bound to 127.0.0.1; without `--db` it shows the active season, `SEASON` in
   (without `--db`: the active season, `SEASON` in `.env`; one worker per database)
 - Initialise, reset (test season only) or report on the active season: `venv/bin/python scripts/season.py init|reset|report [--db PATH [--season FILE]]`
 - Take an on-demand valuation snapshot (never trades): `venv/bin/python scripts/season.py snapshot [--db PATH [--season FILE]]`
+- Back up the season database and season file, or restore a backup: `venv/bin/python scripts/season.py backup [--db PATH [--season FILE]]`, `venv/bin/python scripts/season.py restore BACKUP [--db PATH [--season FILE]]`
 - Start, stop or check the app and the worker: `venv/bin/python scripts/ops.py start|stop|status [app|worker] [--port N]`
+- Install or uninstall the LaunchAgent that starts both at login: `venv/bin/python scripts/ops.py install [--port N]`, `venv/bin/python scripts/ops.py uninstall`
+- Check the season is ready to run (real model, Alpaca and SEC requests; writes nothing): `venv/bin/python scripts/preflight.py [--db PATH [--season FILE]]`
 - Import new House trade disclosures once, live, into a congress store (never trades): `venv/bin/python scripts/import_congress.py --db PATH [--limit N]`
 - Seed a sample season to look at the pages (a new temporary directory; prints the `app.py --db ... --season ...` command): `venv/bin/python scripts/seed_sample.py [--dir DIR]`
 - Dry-run one strategy once (manual runs never trade): `venv/bin/python scripts/run_strategy.py COMPETITOR --dry-run --db PATH [--season FILE] [--schedule NAME]`

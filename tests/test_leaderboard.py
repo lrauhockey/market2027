@@ -309,7 +309,7 @@ def test_pages_change_nothing(tmp_path):
 
 def test_every_route_is_get_only():
     rules = list(create_app().url_map.iter_rules())
-    assert {r.rule for r in rules} == {"/", "/competitor/<competitor_id>", "/static/<path:filename>"}
+    assert {r.rule for r in rules} == {"/", "/competitor/<competitor_id>", "/status", "/static/<path:filename>"}
     for rule in rules:
         assert rule.methods <= {"GET", "HEAD", "OPTIONS"}, rule
 

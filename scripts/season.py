@@ -1,14 +1,19 @@
-"""Initialise, reset, report on and snapshot the active season (SEASON in .env: test or real).
+"""Initialise, reset, report on, snapshot, back up and restore the active season (SEASON in .env).
 
 Run from the repo root:
   venv/bin/python scripts/season.py init
   venv/bin/python scripts/season.py reset
   venv/bin/python scripts/season.py report [--db PATH [--season FILE]]
   venv/bin/python scripts/season.py snapshot [--db PATH [--season FILE]]
+  venv/bin/python scripts/season.py backup [--db PATH [--season FILE]]
+  venv/bin/python scripts/season.py restore BACKUP [--db PATH [--season FILE]]
 reset works on the test season only: it moves the test database and season file
 to data/archive/test-<UTC time>.* and initialises a fresh test season. The real
 season database is never reset. report changes nothing. snapshot values every
-competitor now and stores it (see docs/METRICS.md); it never trades.
+competitor now and stores it (see docs/METRICS.md); it never trades. backup
+copies the database and season file to <db folder>/backups/; restore puts a
+backup in the database's place and keeps the replaced one in <db folder>/archive/
+(see docs/RUNBOOK.md "Backups").
 """
 import argparse
 import sqlite3
@@ -20,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
 from engine import metrics
+from engine.backup import backup as take_backup
+from engine.backup import restore as restore_backup
 from engine.ledger import Ledger
 from engine.registry import build_registry
 from engine.runner import Runner
@@ -49,8 +56,16 @@ def parse_args(argv):
     snapshot = commands.add_parser("snapshot", help="value every competitor now and store the snapshot")
     snapshot.add_argument("--db", help="season database (default: the active season's)")
     snapshot.add_argument("--season", help="season file (needs --db; default with --db: config/season.toml)")
+    take = commands.add_parser("backup", help="back up the season database and season file now")
+    take.add_argument("--db", help="season database (default: the active season's)")
+    take.add_argument("--season", help="season file (needs --db; default with --db: config/season.toml)")
+    put_back = commands.add_parser("restore", help="replace the season database with a backup")
+    put_back.add_argument("backup", help="the backup's .db file (its .toml must sit beside it)")
+    put_back.add_argument("--db", help="season database to replace (default: the active season's)")
+    put_back.add_argument("--season", help="season file (needs --db; default with --db: config/season.toml)")
     args = parser.parse_args(argv)
-    if args.command in ("report", "snapshot") and args.season is not None and args.db is None:
+    if (args.command in ("report", "snapshot", "backup", "restore") and args.season is not None
+            and args.db is None):
         parser.error("--season needs --db")
     return args
 
@@ -65,8 +80,8 @@ def init(name, now, out):
     real_file, _real_db = season_paths("real")
     if name == "test":
         season = init_test_season(season_file, db_path, real_file, now)
-    else:
-        season = init_real_season(db_path, real_file)
+    else:  # real or dev: the database from the season's own file
+        season = init_real_season(db_path, season_file)
     out(_init_line(season, season_file, db_path))
     return 0
 
@@ -142,17 +157,54 @@ def snapshot(valuer, season, out):
     return 0
 
 
+def backup(season_file, db_path, season, now, out):
+    out(one_line(f"backup {take_backup(db_path, season_file, season, now)}"))
+    return 0
+
+
+def restore(backup_path, season_file, db_path, now, out):
+    archive = restore_backup(backup_path, db_path, season_file, now)
+    if archive is not None:
+        out(one_line(f"archived {db_path} to {archive}"))
+    out(one_line(f"restored {backup_path} to {db_path}"))
+    return 0
+
+
+def _files(args):
+    """(season file, database, the line for a missing database) from --db and --season."""
+    if args.db is None:
+        season_file, db_path = season_paths(config.SEASON)
+        return season_file, db_path, f"error: no database at {db_path}: run venv/bin/python scripts/season.py init"
+    return args.season or DEFAULT_SEASON, args.db, f"error: no database at {args.db}"
+
+
+def _backup_or_restore(args, now, out):
+    season_file, db_path, missing = _files(args)
+    if args.command == "backup" and not Path(db_path).is_file():
+        out(one_line(missing))
+        return 2
+    try:
+        season = load_season(season_file)
+    except SETUP_ERRORS as exc:
+        out(one_line(f"error: {exc}"))
+        return 2
+    try:
+        if args.command == "backup":
+            return backup(season_file, db_path, season, now, out)
+        return restore(args.backup, season_file, db_path, now, out)
+    except (SeasonRefused, *SETUP_ERRORS, RuntimeError) as exc:  # SETUP_ERRORS holds sqlite3.Error (locked)
+        out(one_line(f"error: {exc}"))
+        return 1
+
+
 def main(argv=None, out=print, clock=None, market_data=None):
     """Exit 0 ok, 1 refused or failed, 2 bad arguments or a missing or mismatched database."""
     args = parse_args(argv)
     clock = clock or (lambda: datetime.now(UTC))
+    if args.command in ("backup", "restore"):
+        return _backup_or_restore(args, clock(), out)
     if args.command in ("report", "snapshot"):
-        if args.db is None:
-            season_file, db_path = season_paths(config.SEASON)
-            missing = f"error: no database at {db_path}: run venv/bin/python scripts/season.py init"
-        else:
-            season_file, db_path = args.season or DEFAULT_SEASON, args.db
-            missing = f"error: no database at {db_path}"
+        season_file, db_path, missing = _files(args)
         if not Path(db_path).is_file():
             out(one_line(missing))
             return 2

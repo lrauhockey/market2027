@@ -1,4 +1,4 @@
-# Leaderboard and competitor pages
+# Leaderboard, competitor and status pages
 
 The Flask app shows the contest, read-only. The pages live in
 `blueprints/leaderboard/`: `routes.py` handles HTTP only and `service.py`
@@ -11,8 +11,8 @@ The Flask app shows the contest, read-only. The pages live in
 venv/bin/python app.py --port 5080
 ```
 shows the active season (`SEASON` in `.env`: `config/season.toml` with
-`data/season.db`, or `data/season-test.toml` with `data/test.db`), resolved again
-on each request. `--db PATH` shows another database, with `--season FILE`
+`data/season.db`, `data/season-test.toml` with `data/test.db`, or
+`config/season-dev.toml` with `data/dev.db`), resolved again on each request. `--db PATH` shows another database, with `--season FILE`
 (default `config/season.toml`); `--season` without `--db` is an argparse error
 (exit 2). The dev server never starts the worker. `scripts/ops.py start app`
 runs the same app on the active season.
@@ -22,6 +22,9 @@ runs the same app on the active season.
 | --- | --- |
 | `GET /` | the leaderboard |
 | `GET /competitor/<id>` | one competitor; an id that is not a competitor of the season is a 404 |
+| `GET /status` | the status page (below) |
+
+The nav at the top of every page links `Leaderboard` and `Status`.
 
 Every route allows only GET, HEAD and OPTIONS (static files included): POST,
 PUT, PATCH and DELETE return 405. There is no form, button or JSON API.
@@ -75,6 +78,20 @@ Both pages start with the same two cards.
   recorded for <t> ET: the worker may be stopped`.
 - **Missed**: the number of missed snapshots with the newest one, and the number
   of missed runs of all competitors, each as a warning badge when above 0.
+
+## Season changes
+After the header cards the leaderboard page (only) has a **Season changes**
+card: the entries of `docs/CHANGELOG-season.md` (read from the app's repo root
+by `service.season_changes(path)`; PLAN rule 6). Each line under `## Entries`
+of the form `- YYYY-MM-DD <tag> <kind>: <text>` (kind `launch`, `fix`, `model`
+or `restore`) is shown as its date, tag, a kind badge and its text, newest date
+first (on the same date, the later line first). A `- ` line there that does not
+match, or has an impossible date, is shown as escaped raw text with an
+`unreadable entry` warning badge, after the readable ones in file order. A
+missing file or no entries shows `No season changes logged`; a file that
+cannot be read (`OSError`) or is not UTF-8 shows one escaped `error:` line in
+the card while the rest of the page renders with 200. The card is shown even
+before the season database exists.
 
 ## Leaderboard page
 One row per competitor, in exactly the order `metrics.leaderboard` returns
@@ -159,6 +176,48 @@ whose run belongs to the same competitor. Its reason is the first that applies:
 All text from models, reports and errors is HTML-escaped, and wraps so a long
 token never widens the page. A lone surrogate in a reason (a JSON `\ud800`
 escape in a reply) is shown escaped as `\ud800`, never an error.
+
+## Status page
+`GET /status` (`blueprints/status/`: `routes.py` HTTP only, `service.py` with no
+Flask import) shows how the contest is running. It resolves the season and
+handles a missing season file, a missing database and read errors exactly as
+the other pages (a database without a competitor of the season file is the same
+500 card as on the leaderboard: `error: database <db> has no competitor ...`), and follows the same read-only rules: plain SELECTs only, no
+table, file or lock is created or taken, no strategy runs and no market data or
+model is called. A registry is built from the season only to read the
+strategies' schedules. Every time is computed in UTC and shown in New York
+time; outside text is escaped and wraps; every table sits in a `.table-wrap`.
+
+- **Worker**: from `<db>.worker.heartbeat` (`docs/RUNNER.md` "Worker"), never
+  from the worker lock: `Worker running` (success) with its pid and `last
+  heartbeat <time> ET` when the heartbeat is at most 60 s old by the page's
+  clock; `Worker not responding` (danger) with the last heartbeat when it is
+  older; `Worker not responding` with `heartbeat unreadable` for a file that
+  cannot be read or parsed; `Worker stopped` (warning) when there is no file.
+- **Runs**: one row per competitor in season order: name, a `not implemented`
+  badge when it has no strategy, its last scheduled run (slot time, schedule
+  and status badge; manual runs do not count) or `No run yet`, and its next run:
+  the earliest slot of any of its schedules from `max(now, season start)` to
+  the season end, searched up to 35 days ahead (`engine.schedule.slots`), with
+  its schedule, or `—`. Then the next valuation snapshot time
+  (`engine.valuation.valuation_slots`) and the latest snapshot with its status.
+- **Backups**: the newest backup of this season (`engine.backup.latest_backup`)
+  with its time and path, or `No backup yet`; a `Backup overdue` warning when
+  the season has started and the newest backup (or, with none, the season
+  start) is more than 26 hours old. A backup folder or `.toml` that cannot be
+  read is one escaped `error:` line in this card; the rest of the page shows.
+- **Errors**: the newest 20 runs of any competitor with status `error` or
+  `interrupted`: time, competitor, schedule, status and error, or `No errors`.
+- **Data failures**: the season counts of `run_orders` rejected with
+  `missing_quote` and `stale_quote` and of `stale` and `missed` snapshots, then
+  the newest 20 such orders (time, competitor, schedule, symbol, asset class,
+  reason) and the newest 20 such snapshots, or `No data failures`.
+- **Model failures**: calls and failed calls per model slot over the season,
+  then the newest 20 `llm_calls` rows whose outcome is not `ok` (time,
+  competitor, slot, provider, model, outcome, error), or `No model failures`.
+
+A table that does not exist yet (a fresh database) reads as empty. What to do
+about each failure is in `docs/RUNBOOK.md` "Failure recovery".
 
 ## Number formats
 Pure functions in `service.py`, used by both pages; no value is converted to

@@ -5,12 +5,16 @@ season: same starting cash, slippage and competitors as the real season, but
 its own config and database. On 2027-01-01 it is replaced by the real season.
 
 `SEASON` in `.env` chooses the active season for the app, the worker,
-`scripts/season.py` and `scripts/ops.py`:
+`scripts/season.py`, `scripts/ops.py` and `scripts/preflight.py`:
 
 | `SEASON` | Season file | Database |
 |---|---|---|
 | `real` (default) | `config/season.toml` | `data/season.db` |
-| `test` | `data/season-test.toml` | `data/test.db` |
+| `test` (the test run and the dry run) | `data/season-test.toml` | `data/test.db` |
+| `dev` (development) | `config/season-dev.toml` | `data/dev.db` |
+
+`init` with `SEASON=dev` creates `data/dev.db` from `config/season-dev.toml`
+(the example strategy only) and refuses an existing file; `reset` refuses it.
 
 `data/season-test.toml` is written when the test season is initialised, from
 `config/season.toml`: name `test`, start = the time of `init` (New York,
@@ -69,6 +73,10 @@ only while the worker runs (it prints `keeping the Mac awake with caffeinate`).
 If `caffeinate` is missing the worker warns and carries on.
 
 ## Update the clone after later merges
+
+This is how the clone follows `main` during the test run. From the dry run on
+(2026-12-21) the clone is updated only by the Release procedure in
+`docs/RUNBOOK.md` (a tag, a backup, preflight), never by `git pull`.
 
 ```bash
 venv/bin/python scripts/ops.py stop
@@ -181,5 +189,6 @@ venv/bin/python scripts/ops.py status
 
 `init` with `SEASON=real` creates `data/season.db` from `config/season.toml`
 and refuses an existing one. The real season trades from 2027-01-04 09:30 ET;
-before that the worker records nothing. Pinning the clone to a release tag
-(D8) is part of S16.
+before that the worker records nothing. The clone is pinned to a release tag
+(D8) by the Release procedure in `docs/RUNBOOK.md`, which also has the rest of
+the launch (preflight, the first day's checks).

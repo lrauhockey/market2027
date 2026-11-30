@@ -103,8 +103,10 @@ def record_fill_and_run(db, season, clock):
 def test_season_paths():
     assert season_paths("real") == (ROOT / "config" / "season.toml", ROOT / "data" / "season.db")
     assert season_paths("test") == (ROOT / "data" / "season-test.toml", ROOT / "data" / "test.db")
-    with pytest.raises(ValueError):
-        season_paths("dev")
+    assert season_paths("dev") == (ROOT / "config" / "season-dev.toml", ROOT / "data" / "dev.db")
+    assert len({season_paths(name)[1] for name in ("dev", "test", "real")}) == 3
+    with pytest.raises(ValueError, match="use dev, test or real"):
+        season_paths("prod")
 
 
 def test_season_toml_round_trips_real_season(tmp_path):
@@ -761,8 +763,8 @@ def run_config(tmp_path, env):
                           cwd=tmp_path, env={**env, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("value, ok", [("bogus", False), ("TEST", False), ("", False), ("test", True),
-                                       ("real", True)])
+@pytest.mark.parametrize("value, ok", [("bogus", False), ("TEST", False), ("", False), ("prod", False),
+                                       ("test", True), ("real", True), ("dev", True)])
 def test_config_season_values(value, ok, tmp_path):
     result = run_config(tmp_path, {"SEASON": value})
     if ok:
@@ -770,7 +772,7 @@ def test_config_season_values(value, ok, tmp_path):
         assert result.stdout.strip() == value
     else:
         assert result.returncode != 0
-        assert "RuntimeError: SEASON must be test or real" in result.stderr
+        assert "RuntimeError: SEASON must be dev, test or real" in result.stderr
 
 
 def test_config_season_defaults_to_real(tmp_path):
