@@ -98,6 +98,15 @@ def test_a_worker_started_after_missed_days_takes_one_backup(tmp_path):
     assert len(s.made()) == 2
 
 
+def test_a_catch_up_backup_does_not_delay_the_next_daily_one(tmp_path):
+    early = dataclasses.replace(SEASON, start=ny(2027, 1, 1, 0, 0))
+    s = Setup(tmp_path, ny(2027, 1, 5, 16, 55), season=early)
+    backup(s.db, s.season_file, early, ny(2027, 1, 3, 17, 0))
+    s.tick_at(ny(2027, 1, 5, 16, 55))  # catches up 01-04 17:00
+    s.tick_at(ny(2027, 1, 5, 17, 0))  # the 10-minute wait is for retries after a failure only
+    assert s.made() == [ny(2027, 1, 3, 17, 0), ny(2027, 1, 5, 16, 55), ny(2027, 1, 5, 17, 0)]
+
+
 class Failing:
     def __init__(self, backups):
         self.backups = backups

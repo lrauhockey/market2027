@@ -210,7 +210,7 @@ class Worker:
         self._jobs = {}  # competitor id -> Future of its job in flight
         self._valuation_job = None  # Future of the valuation job in flight
         self._backup_job = None  # Future of the backup job in flight
-        self._backup_tried = None  # when the newest backup job was submitted (UTC)
+        self._backup_tried = None  # when the newest backup job was submitted (UTC); None after a success
 
     def _now(self):
         now = self.clock()
@@ -319,8 +319,9 @@ class Worker:
         try:
             path = self.backups.take(self._now())
         except Exception:
-            logger.exception("backup failed")
+            logger.exception("backup failed")  # the next attempt waits BACKUP_RETRY from this one's submit
             return
+        self._backup_tried = None  # the 10-minute wait is for retries after a failure only
         logger.info("%s", one_line(f"backup {path}"))
 
     def _run_due(self, competitor_id, due):

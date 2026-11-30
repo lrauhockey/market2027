@@ -216,6 +216,8 @@ class Preflight:
         code = ping(dataclasses.replace(models, slots=keyed), self.keys, self.llm_session or requests.Session(),
                     lines.append, self.monotonic)
         notes[:0] = lines
+        if not keyed:
+            return "skipped, every model key is empty (see keys)"
         if code != 0:
             bad = [line.split(": ", 1)[0] for line in lines if not line.split(": ", 1)[1].startswith("ok ")]
             raise CheckFailed(f"not ok: {', '.join(bad)} (see below)")
