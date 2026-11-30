@@ -1,4 +1,4 @@
-status: revert-proposed
+status: rejected
 target: factory/lessons.md
 scope: kit
 measure: changes.code
