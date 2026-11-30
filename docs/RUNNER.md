@@ -194,8 +194,8 @@ has none, and for `missed`, `already_done` and `busy`).
 venv/bin/python worker.py [--db PATH [--season config/season.toml]]
 ```
 Without `--db` the worker runs the active season: the season file and database
-`engine.season.season_paths(SEASON)` gives (`SEASON` in `.env`, `real` or
-`test`; see `docs/TEST-RUN.md`); a missing database is `error: no database at
+`engine.season.season_paths(SEASON)` gives (`SEASON` in `.env`, `real`,
+`test` or `dev`; see `docs/TEST-RUN.md`); a missing database is `error: no database at
 <db>: run venv/bin/python scripts/season.py init` and exit 2, and `--season`
 without `--db` is exit 2. With `--db`, `--season` defaults to
 `config/season.toml`. The database must exist and must hold every implemented
@@ -236,6 +236,22 @@ runs even when no strategy is implemented. Market data is
 worker warns and every quote is missing. Ctrl-C or SIGTERM waits for runs in
 progress and exits 0. The dev server never starts the worker.
 
+Heartbeat: before each tick the worker writes `<db>.worker.heartbeat`, one
+line `<UTC ISO time from its clock> <pid>`, through a temporary file in the
+same folder moved into place with `os.replace`, so the file is never
+half-written. A failed write is logged on the `worker` logger and the worker
+carries on. After a clean stop (SIGTERM or Ctrl-C, once the runs in progress
+end) it removes the file. The status page (`docs/LEADERBOARD.md`) reads it to
+show whether the worker is running.
+
+Daily backup: each tick, when no backup job is running, the worker submits
+one backup job (`engine.backup`, docs/RUNBOOK.md "Backups") when the newest
+backup of the season is older than the most recent 17:00 ET, counting from the
+first 17:00 at or after the season start. A worker stopped at 17:00 takes that
+day's backup at its next tick, once. A failed job logs `backup failed` and is
+tried again at most once per 10 minutes; it never stops the strategy or
+valuation jobs. A success logs `backup <path>`.
+
 LLM client: `worker.build_llm(db_path, clock)` loads `config/models.toml` once,
 at startup (a missing or bad file is one `error:` line and exit 2), and returns
 the runner's `llm` factory. Each run gets its own `LLMClient` with keys from
@@ -271,3 +287,7 @@ venv/bin/python -c "from engine.season import init_season, load_season; init_sea
 venv/bin/python scripts/run_strategy.py example-spy --db data/dev.db --season config/season-dev.toml --dry-run
 venv/bin/python worker.py --db data/dev.db --season config/season-dev.toml
 ```
+
+Or set `SEASON=dev` in `.env`: then `venv/bin/python scripts/season.py init`
+creates `data/dev.db` from `config/season-dev.toml`, and `worker.py`,
+`app.py` and `scripts/ops.py` use it without `--db`.
