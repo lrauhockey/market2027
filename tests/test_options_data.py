@@ -312,9 +312,7 @@ def load_check_data():
     (MESSY, MESSY),
 ], ids=["live", "multi_line"])
 def test_check_data_options_probe(monkeypatch, capsys, opra_body, bad_body):
-    spec = importlib.util.spec_from_file_location("check_data", ROOT / "scripts" / "check_data.py")
-    check_data = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(check_data)
+    check_data = load_check_data()
     now = datetime.now(UTC)
     fresh = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     today = now.astimezone(check_data.NEW_YORK).date()
