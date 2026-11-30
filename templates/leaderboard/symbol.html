@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}{% if page %}{{ page.symbol }} · {% endif %}Market 2027{% endblock %}
+
+{% block content %}
+{% set competitor = season.competitors|selectattr("id", "equalto", competitor_id)|first %}
+{% include "leaderboard/_season.html" %}
+{% if page %}
+{% include "leaderboard/_status.html" %}
+<div class="card symbol-head">
+  <h1 class="mono sym-head">{{ page.symbol }}</h1>
+  <p><span class="secondary">{{ page.asset_class }}</span> · <a href="{{ url_for('leaderboard.competitor', competitor_id=competitor_id) }}">{{ competitor.name }} ({{ competitor.market }})</a></p>
+{% set p = page.position %}
+{% if p %}
+  <dl class="measures tiled">
+    <div><dt>Quantity</dt><dd class="mono" data-col="quantity">{{ p.quantity|decimal }}</dd></div>
+    <div><dt>Average cost</dt><dd class="mono" data-col="average_cost">{{ p.average_cost|money }}</dd></div>
+    <div><dt>Cost basis</dt><dd class="mono" data-col="cost_basis">{{ p.cost_basis|money }}</dd></div>
+  </dl>
+{% else %}
+  <p class="muted">No open position</p>
+{% endif %}
+{% set n = page.counts %}
+  <dl class="measures tiled">
+    <div><dt>Fills</dt><dd class="mono" data-col="fills">{{ n.fills|int }}</dd></div>
+    <div><dt>Buys</dt><dd class="mono" data-col="buys">{{ n.buys|int }}</dd></div>
+    <div><dt>Sells</dt><dd class="mono" data-col="sells">{{ n.sells|int }}</dd></div>
+    <div><dt>Closed trades</dt><dd class="mono" data-col="closed">{{ n.closed|int }}</dd></div>
+    <div><dt>Wins</dt><dd class="mono" data-col="wins">{{ n.wins|int }}</dd></div>
+    <div><dt>Realized P&amp;L</dt><dd class="mono{% if page.realized > 0 %} positive{% elif page.realized < 0 %} negative{% endif %}" data-col="realized">{{ page.realized|money }}</dd></div>
+  </dl>
+</div>
+
+{% set chart, chart_title, chart_empty = page.chart, "Price", "No prices yet" %}
+{% include "leaderboard/_chart.html" %}
+
+{% set trades = page.trades %}
+{% include "leaderboard/_trades.html" %}
+{% endif %}
+{% endblock %}

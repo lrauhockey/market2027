@@ -126,8 +126,20 @@ def execute(db, sql, params=()):
         conn.close()
 
 
-def all_urls(season):
-    return ["/"] + [f"/competitor/{c.id}" for c in season.competitors]
+def all_urls(season, db=None):
+    """Every page: the leaderboard, each competitor and, with `db`, each symbol and trade page of its fills."""
+    urls = ["/"] + [f"/competitor/{c.id}" for c in season.competitors]
+    if db is not None:
+        conn = sqlite3.connect(db)
+        try:
+            symbols = conn.execute("SELECT DISTINCT competitor_id, asset_class, symbol FROM fills"
+                                   " UNION SELECT competitor_id, asset_class, symbol FROM positions").fetchall()
+            fills = conn.execute("SELECT competitor_id, id FROM fills").fetchall()
+        finally:
+            conn.close()
+        urls += [f"/competitor/{cid}/symbol/{ac}/{symbol}" for cid, ac, symbol in sorted(symbols)]
+        urls += [f"/competitor/{cid}/trade/{fid}" for cid, fid in fills]
+    return urls
 
 
 # ---- formatters (AC 2) ----
@@ -297,9 +309,11 @@ def test_pages_change_nothing(tmp_path):
     before = snapshot_of(db)
     files = sorted(p.name for p in db.parent.iterdir())
     c = client(db, season_file)
-    for url in all_urls(season):
+    urls = all_urls(season, db)
+    assert any("/symbol/crypto/BTC/USD" in u for u in urls) and any("/trade/" in u for u in urls)
+    for url in urls:
         html(c, url)
-    for url in ("/", "/competitor/oversold"):
+    for url in ("/", "/competitor/oversold", "/competitor/oversold/symbol/stock/PFE", "/competitor/oversold/trade/1"):
         for method in (c.post, c.put, c.delete, c.patch):
             assert method(url).status_code == 405
     assert snapshot_of(db) == before
@@ -309,7 +323,9 @@ def test_pages_change_nothing(tmp_path):
 
 def test_every_route_is_get_only():
     rules = list(create_app().url_map.iter_rules())
-    assert {r.rule for r in rules} == {"/", "/competitor/<competitor_id>", "/status", "/static/<path:filename>"}
+    assert {r.rule for r in rules} == {
+        "/", "/competitor/<competitor_id>", "/competitor/<competitor_id>/symbol/<asset_class>/<path:symbol>",
+        "/competitor/<competitor_id>/trade/<int:fill_id>", "/status", "/static/<path:filename>"}
     for rule in rules:
         assert rule.methods <= {"GET", "HEAD", "OPTIONS"}, rule
 
@@ -630,8 +646,9 @@ def test_chart_coordinates_and_single_points():
     chart = service.chart(SEASON, history, ["oversold", "wheel"])
     bench, oversold, wheel = chart["series"]
     assert bench["points"] == "10.00,150.00 790.00,10.00"
-    assert oversold == {"key": "oversold", "label": f"{SEASON.competitors[9].name} (stocks)",
-                        "classes": "line-color-4 line-dash-1", "points": None, "dot": ("400.00", "290.00")}
+    assert oversold == {"key": "oversold", "id": "series-oversold", "label": f"{SEASON.competitors[9].name} (stocks)",
+                        "classes": "line-color-4 line-dash-1", "market": "stocks", "points": None,
+                        "dot": ("400.00", "290.00")}
     assert (wheel["points"], wheel["dot"]) == (None, None)
     assert (chart["low"], chart["high"], chart["first"], chart["last"]) == (
         Decimal("99000.00"), Decimal("101000.00"), "2027-01-04", "2027-01-06")
