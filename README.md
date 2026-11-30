@@ -15,7 +15,7 @@ if [ -f "$main/.env" ]; then cp "$main/.env" .env; fi
 ## Commands
 - Run the dev server (the leaderboard at `http://127.0.0.1:5080/`, the status page at `/status`): `venv/bin/python app.py --port 5080 [--db PATH [--season FILE]]` (without `--db`: the active season, `SEASON` in `.env`: `dev`, `test` or `real`)
 - Write a sample season and print the `app.py` command that shows it: `venv/bin/python scripts/seed_sample.py [--dir DIR]`
-- The leaderboard and competitor pages, trade reasons and the sample data: see `docs/LEADERBOARD.md`
+- The leaderboard and competitor pages and their charts, the drill-down symbol and trade pages, the status page health tiles and run timeline, trade reasons and the sample data: see `docs/LEADERBOARD.md`
 - Run the tests: `venv/bin/python -m pytest`
 - Lint: `venv/bin/ruff check .`
 - Check the interpreter: `venv/bin/python check_python.py`
