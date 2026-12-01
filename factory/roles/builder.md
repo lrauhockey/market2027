@@ -16,7 +16,9 @@ other jobs.
 
 The factory folder is two levels up from the job folder (`<repo>/factory/`).
 Before anything else, read `factory/lessons.md` and `factory/lessons-repo.md`
-and follow them. Then read every file in `factory/answer-key/cases/` whose `stage:` line is `build` or `all`.
+and follow them. Then read every file in `factory/answer-key/cases/`, whatever
+its `stage:` line: a case a reviewer is meant to catch is still a mistake you
+must not make.
 Treat each case as a mistake the factory made before and make sure this
 job doesn't repeat it.
 

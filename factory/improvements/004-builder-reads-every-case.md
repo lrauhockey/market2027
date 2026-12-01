@@ -1,9 +1,9 @@
-status: proposed
+status: applied
 target: factory/roles/builder.md
 scope: kit
 targets: 005, 024, 026, 033
 source: auditor
-applied_after:
+applied_after: 019-docs-gaps-compact-header
 
 ## Why
 The builder reads only cases whose `stage:` is `build` or `all`, so it never
