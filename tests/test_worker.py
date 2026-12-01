@@ -208,14 +208,12 @@ def test_slow_strategy_does_not_delay_others_and_is_skipped(tmp_path):
     try:
         worker.tick()
         assert entered.wait(10)
-        deadline = clock_time.monotonic() + 10
-        while len(runner.runs(B)) < 1 and clock_time.monotonic() < deadline:
-            clock_time.sleep(0.01)
+        # Wait for B's job, not just its run row: a tick skips a strategy whose job is still running.
+        worker._jobs[B].result(timeout=10)
         assert [r["status"] for r in runner.runs(B)] == ["ok"]
         clock.now = ny(2027, 1, 4, 9, 51)
         worker.tick()  # A still running: skipped; B runs its 09:50 slot
-        while len(runner.runs(B)) < 2 and clock_time.monotonic() < deadline:
-            clock_time.sleep(0.01)
+        worker._jobs[B].result(timeout=10)
         assert [r["status"] for r in runner.runs(B)] == ["ok", "ok"]
         assert len(a.calls) == 1
     finally:
