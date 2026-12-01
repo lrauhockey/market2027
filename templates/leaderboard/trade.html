@@ -6,9 +6,8 @@
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
 {% from "_macros.html" import when, sign %}
 {% set competitor = season.competitors|selectattr("id", "equalto", competitor_id)|first %}
-{% include "leaderboard/_season.html" %}
+{% include "_strip.html" %}
 {% if page %}
-{% include "leaderboard/_status.html" %}
 {% set t = page.trade %}
 <div class="card fill">
   <h1>Trade <span class="mono">{{ t.id }}</span></h1>

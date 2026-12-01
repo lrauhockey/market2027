@@ -61,10 +61,6 @@ html, body {
   overflow-wrap: anywhere;
 }
 
-.season p + p {
-  margin-top: 8px;
-}
-
 /* ---- layout ---- */
 
 .container > * + * {
@@ -117,9 +113,28 @@ h3 {
   color: var(--text-secondary);
 }
 
-.status p + p,
 .competitor p {
   margin-top: 8px;
+}
+
+/* ---- header strip ---- */
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.strip .label {
+  color: var(--text-secondary);
+}
+
+.strip-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---- badges ---- */

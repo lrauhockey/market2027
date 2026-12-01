@@ -5,9 +5,8 @@
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
 {% from "_macros.html" import sign %}
-{% include "leaderboard/_season.html" %}
+{% include "_strip.html" %}
 {% if page %}
-{% include "leaderboard/_status.html" %}
 {% set r = page.row %}
 <div class="card competitor">
   <h1>{{ r.name }}</h1>

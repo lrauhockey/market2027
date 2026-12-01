@@ -106,6 +106,13 @@ def html(c, url, status=200):
     return response.get_data(as_text=True)
 
 
+def strip(page):
+    """The text of the page's one header strip, tags removed and spaces collapsed."""
+    assert page.count('class="card strip"') == 1 and not re.search(r'class="card (season|status)"', page)
+    section = re.search(r'<section class="card strip" aria-label="Season and status">.*?</section>', page, re.DOTALL)
+    return " ".join(re.sub(r"<[^>]+>", "", section.group(0)).split())
+
+
 def snapshot_of(db):
     conn = sqlite3.connect(db)
     try:
@@ -286,8 +293,8 @@ def test_pre_season(tmp_path):
     db = tmp_path / "season.db"
     init_season(db, SEASON)
     page = html(client(db, ROOT / "config" / "season.toml", datetime(2026, 12, 1, tzinfo=UTC)), "/")
-    assert "The season has not started." in page and "Pre-season" in page
-    assert "Overdue" not in page
+    assert '<span class="badge badge-warning">Pre-season</span>' in page
+    assert "Running" not in strip(page) and "Overdue" not in page
 
 
 def test_no_database_and_no_season_file(tmp_path):
@@ -295,8 +302,9 @@ def test_no_database_and_no_season_file(tmp_path):
     c = client(db, ROOT / "config" / "season.toml")
     for url in ("/", "/competitor/oversold"):
         page = html(c, url)
-        assert "Active season: 2027" in page
-        assert "No season database yet: run venv/bin/python scripts/season.py init" in page
+        assert strip(page) == ("Season 2027 Pre-season 2027-01-04 09:30 – 2027-12-31 16:00 ET"
+                               " No season database yet: run venv/bin/python scripts/season.py init")
+        assert '<span class="mono nowrap">venv/bin/python scripts/season.py init</span>' in page
     page = html(client(db, tmp_path / "none.toml"), "/")
     assert "is not initialised." in page
     assert list(tmp_path.iterdir()) == []
@@ -381,7 +389,7 @@ def test_a_failing_database_is_500(tmp_path):
     assert "error: " in page and "Traceback" not in page
 
 
-# ---- status lines (AC 5) ----
+# ---- header strip (AC 5) ----
 
 def test_a_stale_snapshot_and_a_stale_competitor(tmp_path):
     season_file, db, season = seeded(tmp_path)
@@ -391,7 +399,8 @@ def test_a_stale_snapshot_and_a_stale_competitor(tmp_path):
     assert Valuer(db, season, market, clock).snapshot_slot(NEXT_SLOT).status == "stale"
     c = client(db, season_file, NEXT_SLOT + timedelta(minutes=5))
     page = html(c, "/")
-    assert "Stale" in page and "The latest snapshot used carried-over prices" in page
+    assert '<span class="nowrap"><span class="badge badge-warning">Stale</span> carried-over prices</span>' in page
+    assert "Stale carried-over prices" in strip(page)
     row = re.search(r'<tr data-competitor="ai-claude-stocks">.*?</tr>', page, re.DOTALL).group(0)
     assert '<span class="badge badge-warning">stale</span>' in row
     other = re.search(r'<tr data-competitor="oversold">.*?</tr>', page, re.DOTALL).group(0)
@@ -402,12 +411,14 @@ def test_a_stale_snapshot_and_a_stale_competitor(tmp_path):
 def test_the_seeded_newest_snapshot_is_not_stale(tmp_path):
     season_file, db, _season = seeded(tmp_path)
     page = html(client(db, season_file), "/")
-    assert "carried-over" not in page and "Last snapshot: <span class=\"mono\">2026-11-27 16:00 ET</span>" in page
+    assert "carried-over" not in page and "Stale" not in strip(page)
+    assert '<span class="label">Last snapshot</span> <span class="mono">2026-11-27 16:00 ET</span>' in page
 
 
 def test_an_overdue_snapshot(tmp_path):
     season_file, db, season = seeded(tmp_path)
-    line = "No snapshot recorded for <span class=\"mono\">2026-11-28 16:00 ET</span>: the worker may be stopped"
+    line = ('<span class="badge badge-danger">Overdue</span> No snapshot recorded for'
+            ' <span class="mono nowrap">2026-11-28 16:00 ET</span>: the worker may be stopped')
     assert line in html(client(db, season_file, NEXT_SLOT + timedelta(minutes=15)), "/")
     assert "Overdue" not in html(client(db, season_file, NEXT_SLOT + timedelta(minutes=14, seconds=59)), "/")
     assert line in html(client(db, season_file, NEXT_SLOT + timedelta(minutes=15)), "/competitor/wheel")
@@ -434,9 +445,9 @@ def test_missed_counts(tmp_path):
     season_file, db, _season = seeded(tmp_path)
     c = client(db, season_file)
     page = html(c, "/")
-    assert ('Missed snapshots: <span class="badge badge-warning mono">1</span> newest'
-            ' <span class="mono">2026-11-02 16:00 ET</span>') in page
-    assert 'Missed runs: <span class="badge badge-warning mono">1</span>' in page
+    assert '<span class="label">Missed snapshots</span> <span class="badge badge-warning mono">1</span>' in page
+    assert '<span class="label">Missed runs</span> <span class="badge badge-warning mono">1</span>' in page
+    assert "Missed snapshots 1 Missed runs 1" in strip(page) and "2026-11-02 16:00 ET" not in strip(page)
     assert Page(page).row("ai-nemotron-stocks")["missed"] == "1"
     competitor = html(c, "/competitor/ai-nemotron-stocks")
     assert '<span class="badge badge-warning">missed</span>' in competitor
@@ -446,7 +457,7 @@ def test_missed_counts(tmp_path):
 def test_season_has_ended(tmp_path):
     season_file, db, _season = seeded(tmp_path)
     page = html(client(db, season_file, datetime(2028, 1, 1, tzinfo=UTC)), "/")
-    assert "The season has ended." in page and "is running" not in page
+    assert '<span class="badge badge-muted">Ended</span>' in page and "Running" not in strip(page)
 
 
 def test_test_season_shows_test_run(tmp_path):
@@ -457,10 +468,50 @@ def test_test_season_shows_test_run(tmp_path):
     db = tmp_path / "test.db"
     init_season(db, season)
     page = html(client(db, season_file, datetime(2026, 12, 2, tzinfo=UTC)), "/")
-    assert "Active season: test" in page and '<span class="badge badge-info">Test run</span>' in page
-    assert 'Test season: replaced by the real season on <span class="mono">2027-01-04 09:30</span> ET' in page
+    assert strip(page).startswith("Season test Test run Running 2026-12-01 09:07 – 2027-01-04 09:30 ET")
+    assert '<span class="label">Season</span> test <span class="badge badge-info">Test run</span>' in page
     sample_file, sample_db, _season = seeded(tmp_path)
     assert "Test run" not in html(client(sample_db, sample_file), "/")
+
+
+def test_every_contest_page_has_one_strip_with_every_status_item(tmp_path):
+    season_file, db, season = seeded(tmp_path)
+    c = client(db, season_file)
+    dates = f"{season.start.strftime('%Y-%m-%d %H:%M')} – {season.end.strftime('%Y-%m-%d %H:%M')} ET"
+    urls = all_urls(season, db)
+    assert any("/symbol/" in u for u in urls) and any("/trade/" in u for u in urls)
+    for url in urls:
+        text = strip(html(c, url))
+        assert text.startswith(f"Season sample Running {dates} Last snapshot 2026-11-27 16:00 ET Last run "), url
+        assert text.endswith(" ET Missed snapshots 1 Missed runs 1") and "No season database" not in text, url
+
+
+def test_strip_state_badge_before_during_and_after_the_season(tmp_path):
+    season_file, db, season = seeded(tmp_path)
+    start, end = season.start.astimezone(UTC), season.end.astimezone(UTC)
+    for now, tone, state in ((start - timedelta(microseconds=1), "warning", "Pre-season"),
+                             (start, "success", "Running"), (end, "muted", "Ended")):
+        for url in ("/", "/competitor/oversold"):
+            page = html(client(db, season_file, now), url)
+            assert f'<span class="badge badge-{tone}">{state}</span>' in page
+            assert [s for s in ("Pre-season", "Running", "Ended") if s in strip(page)] == [state]
+
+
+def test_strip_with_no_snapshot_and_no_run_shows_zero_missed(tmp_path):
+    db = tmp_path / "season.db"
+    init_season(db, SEASON)
+    page = html(client(db, ROOT / "config" / "season.toml", datetime(2027, 1, 4, 14, 40, tzinfo=UTC)), "/")
+    assert strip(page) == ("Season 2027 Running 2027-01-04 09:30 – 2027-12-31 16:00 ET No snapshot yet No run yet"
+                           " Missed snapshots 0 Missed runs 0")
+    assert '<span class="label">Missed snapshots</span> <span class="mono">0</span>' in page
+    assert '<span class="label">Missed runs</span> <span class="mono">0</span>' in page
+
+
+def test_strip_escapes_the_season_name(tmp_path):
+    season_file = tmp_path / "season.toml"
+    season_file.write_text(season_toml(dataclasses.replace(SEASON, name="<b>x</b>")))
+    page = html(client(tmp_path / "none.db", season_file, datetime(2026, 12, 1, tzinfo=UTC)), "/")
+    assert '<span class="label">Season</span> &lt;b&gt;x&lt;/b&gt;' in page and "<b>x</b>" not in page
 
 
 def test_dry_run_badge(tmp_path):

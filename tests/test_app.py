@@ -39,25 +39,25 @@ def test_home_page_says_season_not_started(client):
     response = client.get("/")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "Active season: 2027" in html
-    assert 'Start: <span class="mono">2027-01-04 09:30</span> ET' in html
-    assert "The season has not started." in html
+    assert '<span class="label">Season</span> 2027' in html
+    assert '<span class="mono nowrap">2027-01-04 09:30</span> – <span class="nowrap"><span class="mono">2027-12-31 16:00</span> ET</span>' in html
+    assert '<span class="badge badge-warning">Pre-season</span>' in html
 
 
 def test_home_page_real_season_running(real):
     html = create_app(lambda: datetime(2027, 1, 4, 14, 30, tzinfo=UTC)).test_client().get("/").get_data(as_text=True)
-    assert "The season is running." in html and "has not started" not in html
+    assert '<span class="badge badge-success">Running</span>' in html and "Pre-season" not in html
 
 
 def test_home_page_shows_test_season(test_season):
     season_file, db_path = test_season
     init_test_season(season_file, db_path, REAL_FILE, datetime(2026, 12, 1, 14, 7, tzinfo=UTC))
     before = sorted(season_file.parent.iterdir())
-    for now, text in ((datetime(2026, 12, 1, 14, 6, 59, tzinfo=UTC), "The season has not started."),
-                      (datetime(2026, 12, 1, 14, 7, tzinfo=UTC), "The season is running.")):
+    for now, text in ((datetime(2026, 12, 1, 14, 6, 59, tzinfo=UTC), '<span class="badge badge-warning">Pre-season</span>'),
+                      (datetime(2026, 12, 1, 14, 7, tzinfo=UTC), '<span class="badge badge-success">Running</span>')):
         html = create_app(lambda now=now: now).test_client().get("/").get_data(as_text=True)
-        assert "Active season: test" in html
-        assert 'Start: <span class="mono">2026-12-01 09:07</span> ET' in html
+        assert '<span class="label">Season</span> test <span class="badge badge-info">Test run</span>' in html
+        assert '<span class="mono nowrap">2026-12-01 09:07</span> – ' in html
         assert text in html
     assert sorted(season_file.parent.iterdir()) == before
 
@@ -68,7 +68,7 @@ def test_home_page_test_season_not_initialised(test_season):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert "Season test is not initialised." in html
-    assert "Active season" not in html
+    assert "card strip" not in html
     assert list(season_file.parent.iterdir()) == []
 
 
@@ -97,7 +97,7 @@ def test_create_app_without_env_file_or_keys(tmp_path):
         "from app import create_app\n"
         "r = create_app().test_client().get('/')\n"
         "assert r.status_code == 200, r.status_code\n"
-        "assert 'Active season: 2027' in r.get_data(as_text=True)\n"
+        "assert '<span class=\"label\">Season</span> 2027' in r.get_data(as_text=True)\n"
         "assert 'No season database yet' in r.get_data(as_text=True)\n"
     )
     result = subprocess.run(

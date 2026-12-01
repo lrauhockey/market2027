@@ -132,10 +132,13 @@ def _valuations(conn, tables, season, now):
 
 
 def _backups(db_path, season_file, season, now):
-    """The newest backup; a folder or file that cannot be read is one `error:` line in the card."""
+    """The newest backup; a season file or backup .toml that cannot be read is one `error:` line in the card.
+
+    A backups folder that cannot be listed reads as empty (`Path.glob` drops the error): `No backup yet`.
+    """
     try:
         path = latest_backup(db_path, season_file)
-    except OSError as exc:  # an unreadable backups folder or .toml: the rest of the page still shows
+    except OSError as exc:  # an unreadable season file or backup .toml: the rest of the page still shows
         return {"path": None, "at": None, "overdue": False,
                 "error": _printable(" ".join(f"error: {exc}".split()))}
     at = None if path is None else backup_time(path)

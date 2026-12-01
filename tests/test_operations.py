@@ -327,7 +327,7 @@ def test_dev_app_shows_the_dev_season(paths, monkeypatch):
     for url in ("/", "/status"):
         response = client.get(url)
         assert response.status_code == 200
-        assert "Active season: dev" in response.get_data(as_text=True)
+        assert '<span class="label">Season</span> dev' in response.get_data(as_text=True)
 
 
 # ---- the LaunchAgent (AC 12) ----
