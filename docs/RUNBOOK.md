@@ -116,8 +116,10 @@ from the season clone exactly as the real season will run.
      rule;
    - outside market hours only the AI crypto competitors have slots in the gap.
 
-   So the leaderboard's missed runs count (`Missed runs` in the header strip)
-   has grown.
+   So after a drill in market hours the leaderboard's missed runs count
+   (`Missed runs` in the header strip) has grown; outside market hours it grows
+   only if an AI crypto slot of the gap was 15 minutes late or more at the
+   restart.
 
 ## Launch (2027-01-01 to 2027-01-04)
 
@@ -301,9 +303,13 @@ In the season clone:
      real season. Before the season start (a release between Launch steps 3
      and 4) there is nothing to back up yet: go on, and after step 8, before
      step 9, create the database as in Launch step 4 (`season.py init`, wait for
-     `initialised season 2027: ...`). From the season start on, the database is
-     lost: stop the release here and follow Failure recovery case 9 (restore
-     the newest backup).
+     `initialised season 2027: ...`). Step 10 then starts the app and the
+     worker, so when you go back to the Launch, skip Launch step 4 (the
+     database exists: `init` would print `error: season database already
+     exists: ...`), run step 5, and in step 6 run only `ops.py status` (both
+     already run). From the season start on, the database is lost: stop the
+     release here and follow Failure recovery case 9 (restore the newest
+     backup).
 7. Check the clone has no local changes:
 
    ```bash
