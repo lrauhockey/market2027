@@ -1,4 +1,4 @@
-status: revert-proposed
+status: reverted
 target: factory/lessons.md
 scope: kit
 targets: 004, 008

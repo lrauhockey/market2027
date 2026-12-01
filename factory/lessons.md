@@ -9,7 +9,3 @@ to the template with `sync-back.sh`. Keep each one short and testable.
   records are keyed by some fields, say what happens when a request matches the
   key but differs in another field that changes its meaning (include it in the
   key or reject it).
-- Builds: when you fix a review finding, search the whole change for the same
-  pattern (other functions taking that input, other catches of that exception,
-  other places doing that conversion), fix and test each one, and list them
-  under the finding in build.md.
