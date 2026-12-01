@@ -84,7 +84,7 @@ def test_y_axis_rule():
 def test_drawdown_axis():
     assert service.drawdown_axis(D(0)) == (D(-1), D(0), [D(-1), D("-0.5"), D(0)])
     assert service.drawdown_axis(D("3.2")) == (D(-4), D(0), [D(-4), D(-3), D(-2), D(-1), D(0)])
-    assert [service._tick_pct(t) for t in service.drawdown_axis(D(0))[2]] == ["1%", "0.5%", "0%"]
+    assert [service._tick_pct(t, D("0.5")) for t in service.drawdown_axis(D(0))[2]] == ["1%", "0.5%", "0%"]
 
 
 def test_x_ticks():
@@ -168,7 +168,8 @@ def test_leaderboard_cards_bars_and_trends(tmp_path):
     assert f'data-col="beating">{beating} of 10</p>' in page
     cost = sum((r["ai_cost_usd"] for r in rows_), D(0))
     unpriced = sum(r["unpriced_calls"] for r in rows_)
-    assert unpriced > 0 and f'data-col="total_cost">{service.fmt_cost(cost)} ({unpriced} unpriced)</p>' in page
+    assert unpriced > 0 and (f'data-col="total_cost"><span class="nowrap">{service.fmt_cost(cost)}</span>'
+                             f' <span class="nowrap">({unpriced} unpriced)</span></p>') in page
     assert f'data-col="leader_return">{service.fmt_signed_pct(rows_[0]["return_pct"])}' in page
     assert f"S&amp;P 500 {service.fmt_signed_pct(board['benchmark']['return_pct'])}</span>" in page
     assert re.findall(r'data-bar="([^"]+)"', page) == [r["competitor_id"] for r in rows_]
@@ -275,6 +276,24 @@ def test_symbol_page_keeps_asset_classes_apart(tmp_path):
     assert [t["filled_at"] for t in stock["trades"]] == sorted((t["filled_at"] for t in stock["trades"]), reverse=True)
     page = html(client(db, season_file), "/competitor/ai-claude-stocks/symbol/crypto/AAPL")
     assert "No open position" in page and "No prices yet" in page and 'data-col="realized">-$1.50' in page
+
+
+def test_sub_dollar_prices_keep_their_places():
+    t0 = datetime(2027, 1, 4, 21, tzinfo=UTC)
+    fill = {"filled_at": (t0 + timedelta(days=1)).isoformat(), "price": D("0.16012345"), "side": "buy",
+            "quantity": D(100)}
+    chart = service.price_chart("DOGE/USD", [(t0, D("0.1523")), (t0 + timedelta(days=2), D("0.1687"))], [fill])
+    labels = [t["label"] for t in chart["y_ticks"]]
+    assert labels == ["$0.150", "$0.155", "$0.160", "$0.165", "$0.170"]
+    assert len(set(labels)) == len(labels)
+    assert chart["hover"]["lines"][0]["values"] == ["$0.1523", "$0.1687"]
+    assert (chart["low_label"], chart["high_label"]) == ("$0.1523", "$0.1687")
+    assert service.fmt_price(D("210.290000")) == "$210.29" and service.fmt_price(D("60000")) == "$60,000.00"
+    # A value chart whose lines differ by one cent: every tick label is distinct and exact.
+    history = {"benchmark": [(t0, D("100000.00")), (t0 + timedelta(days=1), D("100000.01"))],
+               "competitors": {cid: [] for cid in IDS}}
+    labels = [t["label"] for t in service.chart(SEASON, history, [])["y_ticks"]]
+    assert labels == ["$100,000.000", "$100,000.005", "$100,000.010"]
 
 
 def test_symbol_price_chart_reads_market_prices_only(tmp_path):
@@ -433,6 +452,12 @@ def test_a_long_symbol_wraps_and_a_real_one_never_breaks():
 def test_chart_data_is_written_with_text_content_only():
     chart = (ROOT / "templates" / "leaderboard" / "_chart.html").read_text()
     assert "innerHTML" not in chart and "textContent" in chart
+    # The tooltip closes on blur and on a tap or click outside the plot (touch has no pointerleave or Escape).
+    assert 'plot.addEventListener("blur", hide);' in chart
+    assert 'document.addEventListener("pointerdown", function (e) { if (current >= 0 && !plot.contains(e.target))' in chart
+    css = (ROOT / "static" / "css" / "base.css").read_text()
+    assert re.search(r"\.chart-tip \{[^}]*width: max-content;[^}]*overflow-wrap: break-word;", css)
+    assert re.search(r"\.chart-tip,\s*\.chart-tip\.tip-left \{\s*top: calc\(100% \+ 26px\);\s*left: 0 !important;", css)
     assert '<script type="application/json" class="chart-data">{{ chart.hover|tojson }}</script>' in chart
 
 
@@ -581,12 +606,49 @@ def test_run_timeline_window_and_marks(tmp_path):
         ("warning", "", "85.71", "missed", "wheel checks 2027-01-07 16:31 ET missed"),
         ("danger", "", "0.00", "error", "oversold stops 2027-01-01 16:31 ET error"),
     ]
-    labels = re.findall(r'<span style="left: ([\d.]+)%">(\d\d-\d\d)</span>', timeline)
+    labels = re.findall(r'<span class="[^"]*" style="left: ([\d.]+)%">(\d\d-\d\d)</span>', timeline)
     assert [label for _left, label in labels] == ["01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08"]
     assert labels[0][0] == "4.45"  # 7 h 29 min after the window start
     assert '<span class="now-label">now</span>' in timeline
     assert re.findall(r'data-lane="([^"]+)"', timeline) == IDS
     assert page.index('id="runs"') < page.index('id="timeline"') < page.index('id="backups"')
+
+
+def test_timeline_paints_failures_on_top_of_dense_ok_runs(tmp_path):
+    s = Setup(tmp_path)
+    s.tables()
+    first = s.now - timedelta(days=2)
+    for i in range(300):  # a 5-minute schedule: marks overlap
+        status = {100: "error", 101: "missed", 102: "running"}.get(i, "ok")
+        s.run("wheel", "checks", first + timedelta(minutes=5 * i), status, "x" if status == "error" else None)
+    with closing(connect(s.db)) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        lane = next(lane for lane in status_service.timeline(conn, tables, s.season, s.now)["lanes"]
+                    if lane["competitor_id"] == "wheel")
+    assert [m["status"] for m in lane["marks"][-3:]] == ["running", "missed", "error"]
+    assert {m["status"] for m in lane["marks"][:-3]} == {"ok"} and len(lane["marks"]) == 300
+
+
+def test_timeline_day_labels_near_the_ends(tmp_path):
+    # 00:20 ET: the last midnight is 20 minutes before `now`; 23:50 ET: the first is 10 minutes after the start.
+    for now, hidden, start in ((datetime(2027, 1, 8, 0, 20, tzinfo=NEW_YORK), "01-08", None),
+                               (datetime(2027, 1, 8, 23, 50, tzinfo=NEW_YORK), None, "01-02")):
+        (tmp_path / str(now.hour)).mkdir()
+        s = Setup(tmp_path / str(now.hour), now)
+        s.tables()
+        s.run("wheel", "checks", now - timedelta(hours=1), "ok")
+        timeline = card(s.page(), "timeline")
+        shown = re.findall(r'<span class="([^"]*)" style="left: [\d.]+%">(\d\d-\d\d)</span>', timeline)
+        assert hidden is None or hidden not in [label for _c, label in shown]
+        if start:
+            assert shown[0] == ("start", start)
+        assert all("start" not in c for c, _l in shown[1:])
+    with closing(connect(s.db)) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        late = status_service.timeline(conn, tables, s.season, datetime(2027, 1, 8, 10, 0, tzinfo=NEW_YORK))["ticks"]
+    assert (late[-1]["label"], late[-1]["label_shown"], late[-1]["phone_shown"]) == ("01-08", True, False)
+    css = (ROOT / "static" / "css" / "base.css").read_text()
+    assert re.search(r"\.lane-ticks \.wide-only \{\s*display: none;", css)
 
 
 def test_run_timeline_empty(tmp_path):

@@ -301,8 +301,12 @@ The cards:
   `[now - 7 days, now]`, each run a mark at its slot time (its created time for a
   manual run): green `ok`, red `error`, amber `missed` or `interrupted`, blue
   `running`, hollow for a dry run, each with a tooltip `<competitor id>
-  <schedule> <time ET> <status>[ dry run]`. Each New York midnight is a tick
-  labelled `MM-DD`, `now` is the right edge, and a legend explains the colours.
+  <schedule> <time ET> <status>[ dry run]`. Marks are painted `ok` first and
+  `error` last, so a failure is never hidden under frequent `ok` runs. Each New
+  York midnight is a tick labelled `MM-DD` (a label near the left edge is
+  left-aligned; one that would reach the `now` label at the right edge is left
+  out, from further away on a phone), `now` is the right edge, and a legend
+  explains the colours.
   `No runs in the last 7 days` with none.
 - **Backups**: the newest backup of this season (`engine.backup.latest_backup`)
   with its time and path, or `No backup yet`; a `Backup overdue` warning when
@@ -347,25 +351,33 @@ written with 2 places; scripts only place what the server computed. The drawdown
 and price charts use the same component.
 
 - **Axes**: the y axis has tick labels in the money format (`%` on the drawdown
-  chart) and grid lines. The step is the smallest 1, 2 or 5 times a power of ten
+  chart) and grid lines; a tick label has as many decimal places as the step
+  needs, at least cents (`$0.155` for a step of 0.005), so no two labels are
+  equal. The step is the smallest 1, 2 or 5 times a power of ten
   that is at least `(high - low) / 4`, and the axis runs from
   `floor(low / step) * step` to `ceil(high / step) * step`: 3 to 7 ticks with
   every value inside. When `low == high` it first widens to `low - d` ..
   `high + d`, `d = max(|low| / 100, 1)`. The x axis has at most 6 date labels
   (`YYYY-MM-DD`, New York), evenly spaced in time from the first to the last
-  point, a repeated date dropped; on a phone every other one is hidden. The low
+  point (on the price chart the fill markers count as points), a repeated date
+  dropped; on a phone every other one is hidden. The low
   and high values and the first and last dates are shown under the chart.
 - **Hover**: moving the pointer (mouse, pen or touch) over the plot shows a
   guide at the nearest snapshot time and a tooltip with the time and, for each
   line shown, its value then or `—`. The plot takes focus: Left and Right move
-  the guide from snapshot to snapshot, Escape hides it. The data comes from the
+  the guide from snapshot to snapshot, Escape hides it. Leaving the plot with a
+  mouse, tapping or clicking outside it, or moving the focus away also hides it.
+  On a phone the tooltip spans the plot's width just under its x axis. The data comes from the
   server as JSON (`|tojson`) and is written with `textContent`.
 - **Filters**: each line has a legend entry (the name and market) with a
   checkbox, checked by default; the leaderboard also has one checkbox per market
   of the season, in season order. A competitor line shows only when its own and
   its market's boxes are checked (the benchmark has only its own); hidden lines
   leave the tooltip, and the y scale never changes. With scripts off every line
-  shows. The benchmark line is `--text-primary` and
+  shows.
+- **Price chart** (symbol page): the tooltip, `Low` and `High` show each price
+  with its own decimal places, at least cents (`$0.1523`), so a sub-dollar
+  price is never rounded; tick labels follow the axis rule above. The benchmark line is `--text-primary` and
 thicker; competitors cycle through the info, success, warning and danger
 colours and `--text-secondary`, solid then dashed, by season order, so all ten
 differ. A line with one point is a dot. With no snapshot the chart says `No
