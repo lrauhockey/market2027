@@ -1,20 +1,77 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% from "_macros.html" import sign %}
+{% macro spark(trend, classes) %}{% if trend %}<svg class="spark" viewBox="0 0 80 24" aria-hidden="true"><g class="{{ classes }}">{% if trend.points %}<polyline points="{{ trend.points }}"/>{% else %}<circle cx="{{ trend.dot[0] }}" cy="{{ trend.dot[1] }}" r="2.5"/>{% endif %}</g></svg>{% else %}—{% endif %}{% endmacro %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% include "leaderboard/_status.html" %}
+{% set sm = page.summary %}
+<div class="tiles summary">
+  <div class="card tile">
+    <p class="tile-title">Leader</p>
+{% if sm.leader %}
+    <p class="tile-value"><a href="{{ url_for('leaderboard.competitor', competitor_id=sm.leader.competitor_id) }}">{{ sm.leader.name }}</a> <span class="secondary">{{ sm.leader.market }}</span></p>
+    <p class="tile-value mono {{ sign(sm.leader.return_pct) }}" data-col="leader_return">{{ sm.leader.return_pct|signed_pct }}</p>
+{% else %}
+    <p class="muted">No snapshot yet</p>
+{% endif %}
+  </div>
+  <div class="card tile">
+    <p class="tile-title">S&amp;P 500</p>
+    <p class="tile-value mono {{ sign(sm.benchmark) }}" data-col="benchmark_return">{% if sm.benchmark is none %}not started{% else %}{{ sm.benchmark|signed_pct }}{% endif %}</p>
+  </div>
+  <div class="card tile">
+    <p class="tile-title">Beating the S&amp;P 500</p>
+    <p class="tile-value mono" data-col="beating">{% if sm.beating is none %}—{% else %}{{ sm.beating|int }} of {{ sm.competitors|int }}{% endif %}</p>
+  </div>
+  <div class="card tile">
+    <p class="tile-title">AI cost</p>
+    <p class="tile-value mono" data-col="total_cost"><span class="nowrap">{{ sm.cost|cost }}</span>{% if sm.unpriced > 0 %} <span class="nowrap">({{ sm.unpriced|int }} unpriced)</span>{% endif %}</p>
+  </div>
+</div>
 {% endif %}
 {% include "leaderboard/_changes.html" %}
 {% if page %}
 {% set b = page.benchmark %}
+{% set bars = page.bars %}
+<div class="card return-bars">
+  <h2>Return against the S&amp;P 500</h2>
+  <div class="bars">
+    <div class="bar-row bar-head">
+      <span></span>
+      <div class="bar-track">
+{% if bars.marker is not none %}
+        <span class="marker-label mono {{ bars.marker_align }}" style="left: {{ bars.marker }}%">S&amp;P 500 {{ bars.benchmark|signed_pct }}</span>
+{% endif %}
+      </div>
+      <span></span>
+    </div>
+{% for bar in bars.bars %}
+    <div class="bar-row" data-bar="{{ bar.competitor_id }}">
+      <span class="bar-name"><a href="{{ url_for('leaderboard.competitor', competitor_id=bar.competitor_id) }}">{{ bar.name }}</a> <span class="secondary">{{ bar.market }}</span></span>
+      <div class="bar-track">
+        <span class="zero-line" style="left: {{ bars.zero }}%"></span>
+{% if bars.marker is not none %}
+        <span class="bench-line" style="left: {{ bars.marker }}%"></span>
+{% endif %}
+        <span class="bar bar-{{ bar.sign }}" style="left: {{ bar.left }}%; width: {{ bar.width }}%"></span>
+      </div>
+      <span class="bar-value mono {{ sign(bar.return_pct) }}">{{ bar.return_pct|signed_pct }}</span>
+    </div>
+{% endfor %}
+  </div>
+{% if bars.marker is none %}
+  <p class="muted">S&amp;P 500 not started</p>
+{% endif %}
+</div>
 <div class="card">
   <h2>Leaderboard</h2>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Leaderboard table">
     <table class="data">
       <thead>
         <tr>
-          <th>Rank</th><th>Competitor</th><th class="num">Value</th><th class="num">Return</th>
+          <th>Rank</th><th>Competitor</th><th>Trend</th><th class="num">Value</th><th class="num">Return</th>
           <th class="num">vs S&amp;P 500</th><th class="num">Max drawdown</th><th class="num">Closed trades</th>
           <th class="num">Win rate (wins)</th><th class="num">Days in market</th>
           <th class="num">AI tokens in / out</th><th class="num">AI cost</th><th class="num">Missed runs</th>
@@ -24,6 +81,7 @@
         <tr class="benchmark-row" data-row="benchmark">
           <td class="mono">—</td>
           <td class="name">S&amp;P 500 (SPY) <span class="badge badge-info">benchmark</span></td>
+          <td class="trend">{{ spark(page.benchmark_trend, "spark-benchmark") }}</td>
 {% if b.value is none %}
           <td class="mono num" data-col="value">not started</td><td class="mono num" data-col="return">—</td>
           <td class="mono num">—</td><td class="mono num" data-col="drawdown">—</td>
@@ -45,6 +103,7 @@
             {% if not r.implemented %}<span class="badge badge-muted">not implemented</span>{% endif %}
             {% if r.stale %}<span class="badge badge-warning">stale</span>{% endif %}
           </td>
+          <td class="trend">{{ spark(r.trend, "spark-" ~ r.trend_sign) }}</td>
           <td class="mono num" data-col="value">{{ r.value|money }}</td>
           <td class="mono num" data-col="return">{{ r.return_pct|signed_pct }}</td>
           <td class="mono num" data-col="vs">{{ r.vs_benchmark_pct|signed_pct }}</td>
@@ -53,7 +112,7 @@
           <td class="mono num"><span data-col="win_rate">{{ r.win_rate_pct|pct }}</span> (<span data-col="wins">{{ r.wins|int }} / {{ r.closed_trades|int }}</span>)</td>
           <td class="mono num" data-col="days">{{ r.days_in_market|int }}</td>
           <td class="mono num"><span data-col="input_tokens">{{ r.input_tokens|int }}</span> / <span data-col="output_tokens">{{ r.output_tokens|int }}</span></td>
-          <td class="mono num"><span data-col="cost">{{ r.ai_cost_usd|cost }}</span>{% if r.unpriced_calls > 0 %} <span data-col="unpriced">({{ r.unpriced_calls|int }} unpriced)</span>{% endif %}</td>
+          <td class="mono num split"><span data-col="cost">{{ r.ai_cost_usd|cost }}</span>{% if r.unpriced_calls > 0 %} <span data-col="unpriced">({{ r.unpriced_calls|int }} unpriced)</span>{% endif %}</td>
           <td class="mono num" data-col="missed">{{ r.missed_runs|int }}</td>
         </tr>
 {% endfor %}
@@ -61,7 +120,7 @@
     </table>
   </div>
 </div>
-{% set chart = page.chart %}
+{% set chart, chart_title, chart_empty = page.chart, "Value over time", "No snapshots yet" %}
 {% include "leaderboard/_chart.html" %}
 {% endif %}
 {% endblock %}

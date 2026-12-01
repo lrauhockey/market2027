@@ -197,6 +197,15 @@ table.data td.error-text {
   max-width: 480px;
 }
 
+/* A cell of several values (a cost and its unpriced count): it wraps only between them. */
+table.data td.split {
+  white-space: normal;
+}
+
+table.data td.split > span {
+  white-space: nowrap;
+}
+
 .benchmark-row td {
   font-weight: 600;
 }
@@ -357,6 +366,482 @@ table.data td.when {
 .line-dash-1 { stroke-dasharray: 8 4; }
 .line-dash-2 { stroke-dasharray: 2 4; }
 
+/* ---- charts: axes, hover, markers ---- */
+
+.plot-area {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+}
+
+.y-ticks {
+  position: relative;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.y-ticks span {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.plot {
+  position: relative;
+  touch-action: pan-y;
+  border-radius: var(--radius);
+}
+
+.plot:focus-visible {
+  outline: 2px solid var(--color-info-base);
+  outline-offset: 2px;
+}
+
+.x-ticks {
+  grid-column: 2;
+  position: relative;
+  height: 22px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.x-ticks span {
+  position: absolute;
+  top: 4px;
+  white-space: nowrap;
+}
+
+.x-ticks .middle,
+.marker-label.middle { transform: translateX(-50%); }
+.x-ticks .end,
+.marker-label.end { transform: translateX(-100%); }
+
+.grid line,
+.guide {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.grid line { stroke: var(--border-subtle); }
+.guide { stroke: var(--text-secondary); stroke-dasharray: 4 3; }
+
+.marker {
+  stroke: var(--surface-base);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .marker {
+  r: 7px;
+}
+
+.marker-buy { fill: var(--color-success-base); }
+.marker-sell { fill: var(--color-danger-base); }
+
+/* Its own width (not the room right of the guide), so it reads the same at both sides of the plot. */
+.chart-tip {
+  position: absolute;
+  top: 8px;
+  z-index: 1;
+  width: max-content;
+  max-width: min(320px, 48%);
+  padding: 6px 8px;
+  background: var(--surface-overlay);
+  border-radius: var(--radius);
+  font-size: 12px;
+  pointer-events: none;
+  transform: translateX(8px);
+  overflow-wrap: break-word;
+}
+
+.chart-tip.tip-left {
+  transform: translateX(calc(-100% - 8px));
+}
+
+.chart-tip > .mono {
+  display: block;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.chart-tip > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chart-tip > div .mono {
+  white-space: nowrap;
+}
+
+.legend + .legend {
+  margin-top: -4px;
+}
+
+.legend.markets > span {
+  font-weight: 500;
+}
+
+/* ---- sparklines ---- */
+
+table.data td.trend {
+  width: 96px;
+  min-width: 72px;
+}
+
+.spark {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.spark polyline {
+  fill: none;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.spark-up { stroke: var(--color-success-base); fill: var(--color-success-base); }
+.spark-down { stroke: var(--color-danger-base); fill: var(--color-danger-base); }
+.spark-flat { stroke: var(--text-secondary); fill: var(--text-secondary); }
+.spark-benchmark { stroke: var(--text-primary); fill: var(--text-primary); }
+
+/* ---- tiles ---- */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.tile-title {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tile-value {
+  font-weight: 600;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+a.tile {
+  display: block;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+a.tile:hover {
+  background: var(--surface-elevated-2);
+}
+
+.tile-success .tile-value { color: var(--color-success-base); }
+.tile-danger .tile-value { color: var(--color-danger-base); }
+.tile-warning .tile-value { color: var(--color-warning-base); }
+.tile-muted .tile-value { color: var(--text-muted); }
+
+.measures.tiled > div {
+  background: var(--surface-base);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.measures dd {
+  overflow-wrap: anywhere;
+}
+
+/* ---- bars: returns and holdings ---- */
+
+.bars {
+  display: grid;
+  gap: 6px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) 9ch;
+  gap: 12px;
+  align-items: center;
+}
+
+.bar-name {
+  overflow-wrap: anywhere;
+}
+
+.bar-value {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bar-track {
+  position: relative;
+  height: 16px;
+  background: var(--surface-base);
+  border-radius: var(--radius);
+}
+
+.bar-head .bar-track {
+  height: 18px;
+  background: none;
+}
+
+.bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 2px;
+}
+
+.bar-up { background: var(--color-success-base); }
+.bar-down { background: var(--color-danger-base); }
+.bar-flat { background: var(--text-secondary); }
+.bar-holding { background: var(--color-info-base); }
+.bar-cash { background: var(--text-secondary); }
+
+.zero-line,
+.bench-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.zero-line {
+  width: 1px;
+  background: var(--text-muted);
+}
+
+.bench-line {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text-primary);
+  z-index: 1;
+}
+
+.marker-label {
+  position: absolute;
+  bottom: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bars + .muted {
+  margin-top: 8px;
+}
+
+.hbars {
+  display: grid;
+  gap: 10px;
+}
+
+.hbar-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.hbar-track {
+  position: relative;
+  height: 12px;
+  margin-top: 4px;
+  background: var(--surface-base);
+  border-radius: var(--radius);
+}
+
+.hbar-track .bar {
+  left: 0;
+  top: 0;
+  bottom: 0;
+}
+
+.shorts {
+  list-style: none;
+}
+
+.shorts li {
+  overflow-wrap: anywhere;
+}
+
+.shorts li + li {
+  margin-top: 6px;
+}
+
+.hbars + .shorts,
+.hbars + .line,
+.muted + .shorts,
+.shorts + .line {
+  margin-top: 12px;
+}
+
+/* ---- symbols, trades and model replies ---- */
+
+.sym {
+  white-space: nowrap;
+}
+
+.sym.long,
+table.data td.sym.long {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+table.data td.sym.long {
+  min-width: 200px;
+  max-width: 320px;
+}
+
+.sym-head,
+.reason-text {
+  overflow-wrap: anywhere;
+}
+
+.symbol-head p + .muted,
+.measures + .error-line,
+.measures + .muted,
+.muted + .measures,
+.reason-text + .measures {
+  margin-top: 12px;
+}
+
+table.data tr.this-fill td {
+  background: var(--color-info-bg);
+}
+
+.call + .call {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.call .measures + *,
+.call .error-line + * {
+  margin-top: 12px;
+}
+
+.reply {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-base);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  font-size: 12px;
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+/* ---- run timeline ---- */
+
+.lanes {
+  display: grid;
+  gap: 4px;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.lane-name {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lane-track {
+  position: relative;
+  height: 18px;
+  background: var(--surface-base);
+  border-radius: var(--radius);
+}
+
+.day-line,
+.now-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.day-line {
+  width: 1px;
+  background: var(--border-subtle);
+}
+
+.now-line {
+  right: 0;
+  width: 2px;
+  background: var(--color-info-base);
+}
+
+.run-mark {
+  position: absolute;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+}
+
+.key-mark {
+  width: 12px;
+  height: 12px;
+  vertical-align: middle;
+}
+
+.run-mark circle,
+.key-mark circle {
+  stroke-width: 1.5;
+}
+
+.mark-success circle { fill: var(--color-success-base); stroke: var(--color-success-base); }
+.mark-danger circle { fill: var(--color-danger-base); stroke: var(--color-danger-base); }
+.mark-warning circle { fill: var(--color-warning-base); stroke: var(--color-warning-base); }
+.mark-info circle { fill: var(--color-info-base); stroke: var(--color-info-base); }
+.mark-muted circle { fill: var(--text-muted); stroke: var(--text-secondary); }
+.hollow circle { fill: none; }
+
+.lane-ticks {
+  position: relative;
+  height: 18px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.lane-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.lane-ticks .start {
+  transform: none;
+}
+
+.lane-ticks .now-label {
+  right: 0;
+  transform: none;
+  color: var(--color-info-base);
+}
+
+.run-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 12px;
+  color: var(--text-secondary);
+}
+
+/* ---- narrow timeline tracks (the server marks labels too near an end for them) ---- */
+
+@media (max-width: 900px) {
+  .lane-ticks .wide-only {
+    display: none;
+  }
+}
+
 /* ---- phone width ---- */
 
 @media (max-width: 600px) {
@@ -379,5 +864,55 @@ table.data td.when {
 
   table.data td.error-text.wide {  /* status page: shorter rows for long errors */
     min-width: 240px;
+  }
+
+  .x-ticks .minor {
+    display: none;
+  }
+
+  /* The tooltip spans the plot's width under its x axis (over what follows, without moving the layout):
+     beside the guide it would be too narrow. `left` is set inline by the chart script. */
+  .chart-tip,
+  .chart-tip.tip-left {
+    top: calc(100% + 26px);
+    left: 0 !important;
+    right: 0;
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+
+  /* Fill markers scale with the plot: keep them about 9 px across. */
+  .chart-svg .marker {
+    r: 14px;
+  }
+
+  .x-ticks,
+  .y-ticks {
+    font-size: 10px;
+  }
+
+  table.data td.trend {
+    width: 56px;
+    min-width: 48px;
+  }
+
+  .bar-row {
+    grid-template-columns: minmax(0, 1fr) 9ch;
+    row-gap: 2px;
+  }
+
+  .bar-row .bar-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .lane {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .lane-axis > span:first-child {
+    display: none;
   }
 }

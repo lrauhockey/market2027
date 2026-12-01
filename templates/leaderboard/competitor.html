@@ -4,6 +4,7 @@
 
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
+{% from "_macros.html" import sign %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% include "leaderboard/_status.html" %}
@@ -15,11 +16,11 @@
     {% if r.implemented %}<span class="badge badge-success">implemented</span>{% else %}<span class="badge badge-muted">not implemented</span>{% endif %}
     {% if r.stale %}<span class="badge badge-warning">stale</span>{% endif %}
   </p>
-  <dl class="measures">
+  <dl class="measures tiled">
     <div><dt>Value</dt><dd class="mono" data-col="value">{{ r.value|money }}</dd></div>
     <div><dt>Cash</dt><dd class="mono" data-col="cash">{{ page.cash|money }}</dd></div>
-    <div><dt>Return</dt><dd class="mono" data-col="return">{{ r.return_pct|signed_pct }}</dd></div>
-    <div><dt>vs S&amp;P 500</dt><dd class="mono" data-col="vs">{{ r.vs_benchmark_pct|signed_pct }}</dd></div>
+    <div><dt>Return</dt><dd class="mono {{ sign(r.return_pct) }}" data-col="return">{{ r.return_pct|signed_pct }}</dd></div>
+    <div><dt>vs S&amp;P 500</dt><dd class="mono {{ sign(r.vs_benchmark_pct) }}" data-col="vs">{{ r.vs_benchmark_pct|signed_pct }}</dd></div>
     <div><dt>Max drawdown</dt><dd class="mono" data-col="drawdown">{{ r.max_drawdown_pct|pct }}</dd></div>
     <div><dt>Closed trades</dt><dd class="mono" data-col="closed">{{ r.closed_trades|int }}</dd></div>
     <div><dt>Win rate (wins)</dt><dd class="mono"><span data-col="win_rate">{{ r.win_rate_pct|pct }}</span> (<span data-col="wins">{{ r.wins|int }} / {{ r.closed_trades|int }}</span>)</dd></div>
@@ -30,8 +31,36 @@
   </dl>
 </div>
 
-{% set chart = page.chart %}
+{% set chart, chart_title, chart_empty = page.chart, "Value over time", "No snapshots yet" %}
 {% include "leaderboard/_chart.html" %}
+{% set chart, chart_title, chart_empty = page.drawdown, "Drawdown", "No snapshots yet" %}
+{% include "leaderboard/_chart.html" %}
+
+{% set h = page.holdings %}
+<div class="card holdings">
+  <h2>Holdings (at cost)</h2>
+{% if h.bars %}
+  <div class="hbars">
+{% for bar in h.bars %}
+    <div class="hbar" data-holding="{{ bar.symbol or 'cash' }}">
+      <p class="hbar-label"><span>{% if bar.symbol %}<a class="mono {{ bar.symbol|token }}" href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=bar.asset_class, symbol=bar.symbol) }}">{{ bar.symbol }}</a> <span class="secondary">{{ bar.asset_class }}</span>{% else %}Cash{% endif %}</span>
+        <span class="hbar-figures"><span class="mono">{{ bar.amount|money }}</span> · <span class="mono" data-share="{{ bar.symbol or 'cash' }}">{{ bar.share|pct }}</span></span></p>
+      <div class="hbar-track"><span class="bar {% if bar.symbol %}bar-holding{% else %}bar-cash{% endif %}" style="width: {{ bar.width }}%"></span></div>
+    </div>
+{% endfor %}
+  </div>
+{% else %}
+  <p class="muted">No holdings</p>
+{% endif %}
+{% if h.shorts %}
+  <ul class="shorts">
+{% for s in h.shorts %}
+    <li data-short="{{ s.symbol }}">Short <a class="mono {{ s.symbol|token }}" href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=s.asset_class, symbol=s.symbol) }}">{{ s.symbol }}</a>: premium received <span class="mono">{{ s.premium|money }}</span></li>
+{% endfor %}
+  </ul>
+{% endif %}
+  <p class="line secondary">Values are at cost basis, not market value.</p>
+</div>
 
 <div class="card">
   <h2>Positions</h2>
@@ -42,7 +71,7 @@
       <tbody>
 {% for p in page.positions %}
         <tr data-position="{{ p.symbol }}">
-          <td class="mono">{{ p.symbol }}</td><td>{{ p.asset_class }}</td>
+          <td class="mono {{ p.symbol|token }}"><a href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=p.asset_class, symbol=p.symbol) }}">{{ p.symbol }}</a></td><td>{{ p.asset_class }}</td>
           <td class="mono num" data-col="quantity">{{ p.quantity|decimal }}</td>
           <td class="mono num" data-col="average_cost">{{ p.average_cost|money }}</td>
           <td class="mono num" data-col="cost_basis">{{ p.cost_basis|money }}</td>
@@ -102,30 +131,8 @@
 </div>
 {% endif %}
 
-<div class="card">
-  <h2>Trades</h2>
-{% if page.trades %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Trades table">
-    <table class="data trades">
-      <thead><tr><th>Time</th><th>Side</th><th>Symbol</th><th>Asset class</th><th class="num">Quantity</th><th class="num">Price</th><th class="num">Gross</th><th class="num">Realized P&amp;L</th><th>Schedule</th><th>Reason</th></tr></thead>
-      <tbody>
-{% for t in page.trades %}
-        <tr data-fill="{{ t.id }}">
-          <td class="mono">{{ t.filled_at|et }}</td><td>{{ t.side }}</td><td class="mono">{{ t.symbol }}</td><td>{{ t.asset_class }}</td>
-          <td class="mono num">{{ t.quantity|decimal }}</td><td class="mono num">{{ t.price|decimal }}</td>
-          <td class="mono num">{{ t.gross|money }}</td>
-          <td class="mono num{% if t.realized is not none and t.realized > 0 %} positive{% elif t.realized is not none and t.realized < 0 %} negative{% endif %}">{{ t.realized|money }}</td>
-          <td>{{ t.schedule or "—" }}</td>
-          <td class="reason" data-col="reason">{{ t.reason or "—" }}</td>
-        </tr>
-{% endfor %}
-      </tbody>
-    </table>
-  </div>
-{% else %}
-  <p class="muted">No trades</p>
-{% endif %}
-</div>
+{% set trades = page.trades %}
+{% include "leaderboard/_trades.html" %}
 
 <div class="card">
   <h2>Runs</h2>

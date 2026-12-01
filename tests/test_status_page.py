@@ -109,7 +109,7 @@ def row(html, key):
 
 
 def card(html, css):
-    match = re.search(rf'<div class="card {css}">(.*?)\n</div>', html, re.DOTALL)
+    match = re.search(rf'<div class="card {css}"[^>]*>(.*?)\n</div>', html, re.DOTALL)
     return match[1]
 
 

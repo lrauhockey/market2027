@@ -333,7 +333,8 @@ def _plan(season, calendar, market, usage, first, today, now):
         ("sell", "MSFT", "1", "The cloud thesis broke: cut the loss."),
         ("sell", "AAPL", "0.5", "Take half the gain after a strong run."),
     ]))
-    add(a, "decide", datetime.combine(days[10], time(11, 0), tzinfo=NEW_YORK), decide(usage, [
+    # The error, missed and manual dry runs sit in the last days, inside the status page's 7-day run timeline.
+    add(a, "decide", datetime.combine(days[-1], time(11, 0), tzinfo=NEW_YORK), decide(usage, [
         ("buy", "NVDA", "1000.00", "Manual dry run: a small test buy."),
     ]), kind="manual")
     b = "ai-openai-stocks"
@@ -350,8 +351,8 @@ def _plan(season, calendar, market, usage, first, today, now):
     add(c, "decide", stock_slot(stocks[0], days[2]), decide(usage, [
         ("buy", "XOM", "10000.00", "Steady cash flows at a fair price."),
     ]))
-    add(c, "decide", stock_slot(stocks[0], days[4]), fail("sample: the model reply could not be read twice"))
-    add(c, "decide", stock_slot(stocks[0], days[5]), None, kind="missed_run")
+    add(c, "decide", stock_slot(stocks[0], days[-3]), fail("sample: the model reply could not be read twice"))
+    add(c, "decide", stock_slot(stocks[0], days[-2]), None, kind="missed_run")
 
     add("ai-claude-crypto", "decide", crypto_slot(1), decide(usage, [
         ("buy", "BTC/USD", "20000.00", "Momentum is building after the halving drift."),

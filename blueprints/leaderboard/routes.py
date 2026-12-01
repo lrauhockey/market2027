@@ -1,4 +1,4 @@
-"""HTTP for the leaderboard (`/`) and competitor (`/competitor/<id>`) pages. GET only."""
+"""HTTP for the leaderboard (`/`), competitor (`/competitor/<id>`), symbol and trade pages. GET only."""
 import sqlite3
 from pathlib import Path
 
@@ -6,6 +6,7 @@ from flask import Blueprint, abort, current_app, render_template
 
 import config
 from blueprints.leaderboard import service
+from engine.ledger import ASSET_CLASSES
 from engine.season import load_season, season_paths
 
 bp = Blueprint("leaderboard", __name__)
@@ -16,6 +17,7 @@ SEASON_ERRORS = (OSError, ValueError, KeyError, TypeError, ArithmeticError)
 
 for _name, _format in service.FORMATS.items():
     bp.add_app_template_filter(_format, _name)
+bp.add_app_template_filter(service.token_class, "token")
 
 
 def _paths():
@@ -50,6 +52,8 @@ def _page(template, read, competitor_id=None, **extra):
         return render_template(template, page=None, **common)
     try:
         page = read(db_path, season, clock)
+    except service.NotFound:
+        abort(404)
     except READ_ERRORS as exc:
         return _error(exc)
     return render_template(template, page=page, **common)
@@ -65,6 +69,23 @@ def index():
 def competitor(competitor_id):
     return _page("leaderboard/competitor.html",
                  lambda db_path, season, clock: service.competitor_page(db_path, season, competitor_id, clock),
+                 competitor_id)
+
+
+@bp.get("/competitor/<competitor_id>/symbol/<asset_class>/<path:symbol>")
+def symbol(competitor_id, asset_class, symbol):
+    if asset_class not in ASSET_CLASSES:
+        abort(404)
+    return _page("leaderboard/symbol.html",
+                 lambda db_path, season, clock: service.symbol_page(db_path, season, competitor_id, asset_class,
+                                                                    symbol, clock),
+                 competitor_id)
+
+
+@bp.get("/competitor/<competitor_id>/trade/<int:fill_id>")
+def trade(competitor_id, fill_id):
+    return _page("leaderboard/trade.html",
+                 lambda db_path, season, clock: service.trade_page(db_path, season, competitor_id, fill_id, clock),
                  competitor_id)
 
 

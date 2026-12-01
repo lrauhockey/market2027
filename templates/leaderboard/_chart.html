@@ -1,28 +1,122 @@
+{# A chart from service._plot: set `chart`, `chart_title` and `chart_empty` before including. #}
 <div class="card chart">
-  <h2>Value over time</h2>
+  <h2>{{ chart_title }}</h2>
 {% if chart.empty %}
-  <p class="muted">No snapshots yet</p>
+  <p class="muted">{{ chart_empty }}</p>
 {% else %}
+{% if chart.markets %}
+  <div class="legend markets">
+    <span>Markets</span>
+  {% for market in chart.markets %}
+    <label><input type="checkbox" checked data-market="{{ market }}">{{ market }}</label>
+  {% endfor %}
+  </div>
+{% endif %}
+{% if chart.series|length > 1 %}
   <div class="legend">
   {% for line in chart.series %}
-    <label><input type="checkbox" checked data-series="series-{{ line.key }}"><svg class="swatch" viewBox="0 0 24 8" width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" class="{{ line.classes }}"/></svg>{{ line.label }}</label>
+    <label><input type="checkbox" checked data-series="{{ line.id }}"><svg class="swatch" viewBox="0 0 24 8" width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" class="{{ line.classes }}"/></svg>{{ line.label }}</label>
   {% endfor %}
   </div>
-  <svg class="chart-svg" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Portfolio values over time">
-  {% for line in chart.series %}
-    <g id="series-{{ line.key }}" class="series {{ line.classes }}">{% if line.points %}<polyline points="{{ line.points }}"/>{% elif line.dot %}<circle cx="{{ line.dot[0] }}" cy="{{ line.dot[1] }}" r="4"/>{% endif %}</g>
-  {% endfor %}
-  </svg>
+{% endif %}
+{% set label_width = chart.y_ticks|map(attribute="label")|map("length")|max %}
+  <div class="plot-area">
+    <div class="y-ticks mono" style="width: calc({{ label_width }}ch + 8px)" aria-hidden="true">
+    {% for t in chart.y_ticks %}
+      <span style="top: {{ t.top }}%">{{ t.label }}</span>
+    {% endfor %}
+    </div>
+    <div class="plot" tabindex="0" aria-label="{{ chart_title }}: point at the chart or use the left and right arrow keys">
+      <svg class="chart-svg" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ chart_title }}">
+        <g class="grid">{% for t in chart.y_ticks %}<line x1="0" y1="{{ t.y }}" x2="{{ chart.width }}" y2="{{ t.y }}"/>{% endfor %}{% for t in chart.x_ticks %}<line x1="{{ t.x }}" y1="0" x2="{{ t.x }}" y2="{{ chart.height }}"/>{% endfor %}</g>
+      {% for line in chart.series %}
+        <g id="{{ line.id }}" class="series {{ line.classes }}">{% if line.points %}<polyline points="{{ line.points }}"/>{% elif line.dot %}<circle cx="{{ line.dot[0] }}" cy="{{ line.dot[1] }}" r="4"/>{% endif %}</g>
+      {% endfor %}
+      {% for m in chart.markers %}
+        <circle class="marker {{ m.classes }}" cx="{{ m.cx }}" cy="{{ m.cy }}" r="6"><title>{{ m.title }}</title></circle>
+      {% endfor %}
+        <line class="guide" x1="0" y1="0" x2="0" y2="{{ chart.height }}" visibility="hidden"/>
+      </svg>
+      <div class="chart-tip" hidden></div>
+    </div>
+    <div class="x-ticks mono" aria-hidden="true">
+    {% for t in chart.x_ticks %}
+      <span class="{{ t.align }}{% if t.minor %} minor{% endif %}" style="left: {{ t.left }}%">{{ t.label }}</span>
+    {% endfor %}
+    </div>
+  </div>
   <div class="chart-labels">
-    <span>Low <span class="mono">{{ chart.low|money }}</span> · High <span class="mono">{{ chart.high|money }}</span></span>
+{% if chart.low_label is defined %}
+    <span>Low <span class="mono">{{ chart.low_label }}</span> · High <span class="mono">{{ chart.high_label }}</span></span>
+{% endif %}
     <span><span class="mono">{{ chart.first }}</span> to <span class="mono">{{ chart.last }}</span></span>
+{% if chart.markers %}
+    <span><svg class="swatch" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><circle class="marker marker-buy" cx="5" cy="5" r="4"/></svg> buy fill · <svg class="swatch" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><circle class="marker marker-sell" cx="5" cy="5" r="4"/></svg> sell fill</span>
+{% endif %}
   </div>
+  <script type="application/json" class="chart-data">{{ chart.hover|tojson }}</script>
   <script>
-    document.querySelectorAll(".legend input[data-series]").forEach(function (box) {
-      function show() { document.getElementById(box.dataset.series).style.display = box.checked ? "" : "none"; }
-      box.addEventListener("change", show);
-      show();
-    });
+    (function () {
+      var root = document.currentScript.parentNode;
+      var data = JSON.parse(root.querySelector(".chart-data").textContent);
+      var plot = root.querySelector(".plot"), svg = plot.querySelector("svg");
+      var guide = svg.querySelector(".guide"), tip = plot.querySelector(".chart-tip");
+      var current = -1;
+      function checked(selector) { var box = root.querySelector(selector); return !box || box.checked; }
+      function shown(line) {
+        return checked('input[data-series="' + line.id + '"]') && (!line.market || checked('input[data-market="' + line.market + '"]'));
+      }
+      function cell(text, mono) {
+        var span = document.createElement("span");
+        if (mono) { span.className = "mono"; }
+        span.textContent = text;
+        return span;
+      }
+      function show(i) {
+        var t = data.times[i];
+        current = i;
+        guide.setAttribute("x1", t.x);
+        guide.setAttribute("x2", t.x);
+        guide.setAttribute("visibility", "visible");
+        tip.replaceChildren(cell(t.label, true));
+        data.lines.forEach(function (line) {
+          if (!shown(line)) { return; }
+          var row = document.createElement("div");
+          row.append(cell(line.label, false), cell(line.values[i], true));
+          tip.appendChild(row);
+        });
+        tip.style.left = t.left + "%";
+        tip.classList.toggle("tip-left", Number(t.left) > 50);
+        tip.hidden = false;
+      }
+      function hide() {
+        current = -1;
+        guide.setAttribute("visibility", "hidden");
+        tip.hidden = true;
+      }
+      function apply() {
+        data.lines.forEach(function (line) { document.getElementById(line.id).style.display = shown(line) ? "" : "none"; });
+        if (current >= 0) { show(current); }
+      }
+      function nearest(clientX) {
+        var box = svg.getBoundingClientRect(), x = (clientX - box.left) / box.width * data.width, best = 0;
+        data.times.forEach(function (t, i) { if (Math.abs(Number(t.x) - x) < Math.abs(Number(data.times[best].x) - x)) { best = i; } });
+        return best;
+      }
+      plot.addEventListener("pointermove", function (e) { show(nearest(e.clientX)); });
+      plot.addEventListener("pointerdown", function (e) { show(nearest(e.clientX)); });
+      plot.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") { hide(); } });
+      plot.addEventListener("blur", hide);
+      document.addEventListener("pointerdown", function (e) { if (current >= 0 && !plot.contains(e.target)) { hide(); } });
+      plot.addEventListener("keydown", function (e) {
+        var last = data.times.length - 1;
+        if (e.key === "ArrowRight") { show(current < 0 ? 0 : Math.min(last, current + 1)); e.preventDefault(); }
+        else if (e.key === "ArrowLeft") { show(current < 0 ? last : Math.max(0, current - 1)); e.preventDefault(); }
+        else if (e.key === "Escape") { hide(); }
+      });
+      root.querySelectorAll("input[data-series], input[data-market]").forEach(function (box) { box.addEventListener("change", apply); });
+      apply();
+    })();
   </script>
 {% endif %}
 </div>

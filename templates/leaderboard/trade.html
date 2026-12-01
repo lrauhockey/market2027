@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}{% if page %}Trade {{ page.trade.id }} · {% endif %}Market 2027{% endblock %}
+
+{% block content %}
+{% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
+{% from "_macros.html" import when, sign %}
+{% set competitor = season.competitors|selectattr("id", "equalto", competitor_id)|first %}
+{% include "leaderboard/_season.html" %}
+{% if page %}
+{% include "leaderboard/_status.html" %}
+{% set t = page.trade %}
+<div class="card fill">
+  <h1>Trade <span class="mono">{{ t.id }}</span></h1>
+  <p><a href="{{ url_for('leaderboard.competitor', competitor_id=competitor_id) }}">{{ competitor.name }} ({{ competitor.market }})</a>
+    · <a class="mono {{ t.symbol|token }}" href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=t.asset_class, symbol=t.symbol) }}">{{ t.symbol }}</a> <span class="secondary">{{ t.asset_class }}</span></p>
+  <dl class="measures tiled">
+    <div><dt>Time</dt><dd class="mono" data-col="time">{{ when(t.filled_at) }}</dd></div>
+    <div><dt>Side</dt><dd data-col="side">{{ t.side }}</dd></div>
+    <div><dt>Symbol</dt><dd class="mono {{ t.symbol|token }}" data-col="symbol">{{ t.symbol }}</dd></div>
+    <div><dt>Asset class</dt><dd data-col="asset_class">{{ t.asset_class }}</dd></div>
+    <div><dt>Quantity</dt><dd class="mono" data-col="quantity">{{ t.quantity|decimal }}</dd></div>
+    <div><dt>Price</dt><dd class="mono" data-col="price">{{ t.price|decimal }}</dd></div>
+    <div><dt>Gross</dt><dd class="mono" data-col="gross">{{ t.gross|money }}</dd></div>
+    <div><dt>Realized P&amp;L</dt><dd class="mono {{ sign(t.realized) }}" data-col="realized">{{ t.realized|money }}</dd></div>
+    <div><dt>Order id</dt><dd class="mono" data-col="order_id">{{ t.order_id }}</dd></div>
+  </dl>
+  <h3>Reason</h3>
+  <p class="reason-text" data-col="reason">{{ t.reason or "—" }}</p>
+</div>
+
+<div class="card run">
+  <h2>Run</h2>
+{% set run = page.run %}
+{% if run %}
+  <dl class="measures tiled">
+    <div><dt>Run</dt><dd class="mono" data-col="run_id">{{ run.id }}</dd></div>
+    <div><dt>Schedule</dt><dd data-col="schedule">{{ run.schedule }}</dd></div>
+    <div><dt>Slot</dt><dd class="mono">{% if run.slot_at %}{{ when(run.slot_at) }}{% else %}manual{% endif %}</dd></div>
+    <div><dt>Trigger</dt><dd>{{ run.trigger }}</dd></div>
+    <div><dt>Status</dt><dd><span class="badge badge-{{ badges.get(run.status, 'muted') }}">{{ run.status }}</span>{% if run.dry_run %} <span class="badge badge-info">dry run</span>{% endif %}</dd></div>
+    <div><dt>Started</dt><dd class="mono">{{ when(run.started_at) }}</dd></div>
+    <div><dt>Ended</dt><dd class="mono">{{ when(run.ended_at) }}</dd></div>
+    <div><dt>Orders</dt><dd class="mono">{{ run.order_count|int }}</dd></div>
+  </dl>
+{% if run.error %}
+  <p class="error-line">{{ run.error }}</p>
+{% endif %}
+  <h3>Orders</h3>
+{% if page.orders %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Run orders table">
+    <table class="data run-orders">
+      <thead><tr><th class="num">Seq</th><th>Symbol</th><th>Asset class</th><th>Side</th><th class="num">Quantity</th><th class="num">Notional</th><th>Status</th><th>Reject reason</th></tr></thead>
+      <tbody>
+{% for o in page.orders %}
+        <tr data-order="{{ o.seq }}"{% if o.this %} class="this-fill"{% endif %}>
+          <td class="mono num">{{ o.seq }}</td>
+          <td class="mono {{ o.symbol|token }}">{{ o.symbol }}{% if o.this %} <span class="badge badge-info">this fill</span>{% endif %}</td>
+          <td>{{ o.asset_class }}</td><td>{{ o.side }}</td>
+          <td class="mono num">{{ o.quantity|decimal }}</td>
+          <td class="mono num">{{ o.notional|money }}</td>
+          <td>{{ o.status }}</td>
+          <td class="error-text">{{ o.reject_reason or "—" }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No orders</p>
+{% endif %}
+  <h3>Rejections</h3>
+{% if page.rejections %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Run rejections table">
+    <table class="data rejections">
+      <thead><tr><th class="num">Seq</th><th>Item</th><th>Reason</th></tr></thead>
+      <tbody>
+{% for r in page.rejections %}
+        <tr data-rejection="{{ r.seq }}">
+          <td class="mono num">{{ r.seq }}</td><td class="mono error-text">{{ r.item }}</td><td class="error-text">{{ r.reason }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No rejections</p>
+{% endif %}
+{% elif page.settlement %}
+  <p class="line">No run: option settlement</p>
+  <p class="line reason-text" data-col="note">{{ t.reason or "—" }}</p>
+{% else %}
+  <p class="muted">No run recorded</p>
+{% endif %}
+</div>
+
+{% if run %}
+<div class="card calls">
+  <h2>Model reply</h2>
+{% if page.calls %}
+{% for c in page.calls %}
+  <div class="call" data-call="{{ c.id }}">
+    <p class="line"><span class="mono nowrap">{{ c.created_at|et }}</span> <span class="badge badge-{% if c.outcome == 'ok' %}success{% else %}danger{% endif %}">{{ c.outcome }}</span>{% if c.reason_source %} <span class="badge badge-info">reason source</span>{% endif %}
+      · <span class="mono {{ c.slot|token }}">{{ c.slot }}</span> · <span class="{{ c.provider|token }}">{{ c.provider }}</span> · <span class="mono {{ c.model|token }}" data-col="model">{{ c.model }}</span></p>
+    <dl class="measures">
+      <div><dt>Backup used</dt><dd>{{ "yes" if c.used_backup else "no" }}</dd></div>
+      <div><dt>Attempt</dt><dd class="mono">{{ c.attempt|int }}</dd></div>
+      <div><dt>Tokens in / out</dt><dd class="mono">{{ c.input_tokens|int }} / {{ c.output_tokens|int }}</dd></div>
+      <div><dt>Latency ms</dt><dd class="mono">{{ c.latency_ms|int }}</dd></div>
+      <div><dt>Cost</dt><dd class="mono">{% if c.cost_usd is none %}unpriced{% else %}{{ c.cost_usd|cost }}{% endif %}</dd></div>
+    </dl>
+{% if c.error %}
+    <p class="error-line">{{ c.error }}</p>
+{% endif %}
+{% if c.reply is none %}
+    <p class="muted">No reply</p>
+{% else %}
+    <pre class="reply mono">{{ c.reply }}</pre>
+{% endif %}
+  </div>
+{% endfor %}
+{% else %}
+  <p class="muted">No model call in this run</p>
+{% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

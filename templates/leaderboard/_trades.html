@@ -1,0 +1,27 @@
+{# The Trades card: set `trades` (service._trades rows, newest first) and `competitor_id`. #}
+{% from "_macros.html" import sign %}
+<div class="card">
+  <h2>Trades</h2>
+{% if trades %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Trades table">
+    <table class="data trades">
+      <thead><tr><th>Time</th><th>Side</th><th>Symbol</th><th>Asset class</th><th class="num">Quantity</th><th class="num">Price</th><th class="num">Gross</th><th class="num">Realized P&amp;L</th><th>Schedule</th><th>Reason</th></tr></thead>
+      <tbody>
+{% for t in trades %}
+        <tr data-fill="{{ t.id }}">
+          <td class="mono"><a href="{{ url_for('leaderboard.trade', competitor_id=competitor_id, fill_id=t.id) }}">{{ t.filled_at|et }}</a></td><td>{{ t.side }}</td>
+          <td class="mono {{ t.symbol|token }}"><a href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=t.asset_class, symbol=t.symbol) }}">{{ t.symbol }}</a></td><td>{{ t.asset_class }}</td>
+          <td class="mono num">{{ t.quantity|decimal }}</td><td class="mono num">{{ t.price|decimal }}</td>
+          <td class="mono num">{{ t.gross|money }}</td>
+          <td class="mono num {{ sign(t.realized) }}">{{ t.realized|money }}</td>
+          <td>{{ t.schedule or "—" }}</td>
+          <td class="reason" data-col="reason">{{ t.reason or "—" }}</td>
+        </tr>
+{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No trades</p>
+{% endif %}
+</div>

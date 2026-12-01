@@ -1,0 +1,5 @@
+{# Shared page macros. Import with {% from "_macros.html" import when, sign %}. #}
+{# A time that wraps only between its date and its clock time. #}
+{% macro when(value) %}{% if value is none %}—{% else %}{% set p = (value|et).rsplit(" ", 2) %}<span class="nowrap">{{ p[0] }}</span> <span class="nowrap">{{ p[1] }} {{ p[2] }}</span>{% endif %}{% endmacro %}
+{# `positive` above 0, `negative` below, nothing at 0 or none. #}
+{% macro sign(value) %}{% if value is not none and value > 0 %}positive{% elif value is not none and value < 0 %}negative{% endif %}{% endmacro %}

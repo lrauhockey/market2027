@@ -9,17 +9,25 @@ data or model is called. The caller passes the season, its file, the database
 and the clock.
 """
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 
-from blueprints.leaderboard.service import _printable, _tables, _utc_now
+from blueprints.leaderboard.service import (
+    _coord,
+    _printable,
+    _tables,
+    _utc_now,
+    fmt_time,
+    overdue,
+)
 from engine.backup import backup_time, latest_backup
 from engine.ledger import connect
 from engine.registry import build_registry
 from engine.schedule import slots
 from engine.season import heartbeat_path
 from engine.valuation import valuation_slots
-from marketdata.calendar import MarketCalendar
+from marketdata.calendar import NEW_YORK, MarketCalendar
 
 HEARTBEAT_LIMIT = timedelta(seconds=60)  # four ticks
 BACKUP_LIMIT = timedelta(hours=26)
@@ -27,6 +35,18 @@ LOOKAHEAD = timedelta(days=35)
 LIMIT = 20
 DATA_FAILURES = ("missing_quote", "stale_quote")
 SNAPSHOT_FAILURES = ("stale", "missed")
+DAY = timedelta(hours=24)  # the health tiles' window
+WEEK = timedelta(days=7)  # the run timeline's window
+MARGIN = timedelta(hours=1)  # text pre-filter margin; the window itself is checked on parsed times
+ONE_MICROSECOND = timedelta(microseconds=1)
+# Timeline marks are painted in this order, so a failure is never hidden under later ok runs.
+SEVERITY = {"ok": 0, "running": 1, "missed": 2, "interrupted": 2, "error": 3}
+# Day labels (5 characters, centred) this close to an end would cross the edge or the `now` label, in %.
+# A narrow track (900 px wide windows and less) has a day every 40 px or so, which fits a centred label
+# but not a left-aligned one, so it also leaves out the label of a midnight at the left edge.
+EDGE_START = Decimal(4)
+NOW_ROOM = Decimal(93)
+NOW_ROOM_NARROW = Decimal(85)
 
 
 def _clean(row):
@@ -154,6 +174,130 @@ def _model_failures(conn, tables):
     return slots_, rows
 
 
+def _within(text, start, now):
+    at = datetime.fromisoformat(text).astimezone(UTC)
+    return start <= at <= now
+
+
+def health(conn, tables, season, now, worker, valuations, backups):
+    """The six health tiles: a tone (success, warning, danger or muted) and what each line shows.
+
+    "Last 24 h" is [now - 24 h, now] by the page clock, in UTC.
+    """
+    now = now.astimezone(UTC)
+    start = now - DAY
+    bound = (start - MARGIN).isoformat()
+    worker_tone = {"running": "success", "not_responding": "danger", "stopped": "warning"}[worker["state"]]
+
+    late = overdue(conn, tables, season, now)
+    latest = valuations["latest"]
+    if late is not None:
+        valuation_tone = "danger"
+    elif latest is None:
+        valuation_tone = "muted"
+    else:
+        valuation_tone = "success" if latest["status"] == "ok" else "warning"
+
+    failed = missed = 0
+    if "runs" in tables:
+        for status, created_at in conn.execute(
+                "SELECT status, created_at FROM runs WHERE status IN ('error', 'interrupted', 'missed')"
+                " AND created_at >= ?", (bound,)):
+            if _within(created_at, start, now):
+                if status == "missed":
+                    missed += 1
+                else:
+                    failed += 1
+    runs_tone = "danger" if failed else "warning" if missed else "success"
+
+    if backups["error"]:
+        backup_tone = "danger"
+    elif backups["overdue"]:
+        backup_tone = "warning"
+    else:
+        backup_tone = "success" if backups["at"] else "muted"
+
+    orders = snapshots = 0
+    if {"runs", "run_orders"} <= tables:
+        marks = ", ".join("?" * len(DATA_FAILURES))
+        orders = sum(1 for (created_at,) in conn.execute(
+            f"SELECT r.created_at FROM run_orders o JOIN runs r ON r.id = o.run_id WHERE o.reject_reason IN ({marks})"
+            " AND r.created_at >= ?", (*DATA_FAILURES, bound)) if _within(created_at, start, now))
+    if "valuations" in tables:
+        marks = ", ".join("?" * len(SNAPSHOT_FAILURES))
+        snapshots = sum(1 for (at,) in conn.execute(
+            f"SELECT at FROM valuations WHERE status IN ({marks}) AND at >= ?", (*SNAPSHOT_FAILURES, bound))
+            if _within(at, start, now))
+
+    calls = call_failures = 0
+    if "llm_calls" in tables:
+        for outcome, created_at in conn.execute("SELECT outcome, created_at FROM llm_calls WHERE created_at >= ?",
+                                                (bound,)):
+            if _within(created_at, start, now):
+                calls += 1
+                call_failures += outcome != "ok"
+
+    return {
+        "worker": {"tone": worker_tone},
+        "snapshots": {"tone": valuation_tone, "overdue": late, "latest": latest},
+        "runs": {"tone": runs_tone, "failed": failed, "missed": missed, "table": "runs" in tables},
+        "backups": {"tone": backup_tone},
+        "data": {"tone": "warning" if orders + snapshots else "success", "orders": orders, "snapshots": snapshots},
+        "models": {"tone": "warning" if call_failures else "success", "failed": call_failures, "calls": calls,
+                   "table": "llm_calls" in tables},
+    }
+
+
+def _midnights(start, now):
+    """Every New York midnight in [start, now], as UTC times."""
+    day = start.astimezone(NEW_YORK).date()
+    found = []
+    while day <= now.astimezone(NEW_YORK).date():
+        midnight = datetime.combine(day, time(0), tzinfo=NEW_YORK).astimezone(UTC)
+        if start <= midnight <= now:
+            found.append(midnight)
+        day += timedelta(days=1)
+    return found
+
+
+def timeline(conn, tables, season, now):
+    """One lane per competitor (season order) of its runs over [now - 7 days, now], by slot time (created
+    time for a manual run), each placed as a % of the window and painted ok first, error last. Day labels
+    near the left edge are left-aligned (left out on a narrow track); those that would reach the `now` label are
+    left out (from further away on a narrow track)."""
+    now = now.astimezone(UTC)
+    start = now - WEEK
+    span = Decimal(WEEK // ONE_MICROSECOND)
+
+    def left(at):
+        return _coord(Decimal((at - start) // ONE_MICROSECOND) * 100 / span)
+
+    lanes = {c.id: {"competitor_id": c.id, "name": c.name, "marks": []} for c in season.competitors}
+    count = 0
+    if "runs" in tables:
+        for cid, schedule, slot_at, created_at, status, dry_run in conn.execute(
+                "SELECT competitor_id, schedule, slot_at, created_at, status, dry_run FROM runs"
+                " WHERE COALESCE(slot_at, created_at) >= ? ORDER BY id", ((start - MARGIN).isoformat(),)):
+            at = datetime.fromisoformat(slot_at or created_at).astimezone(UTC)
+            if cid not in lanes or not start <= at <= now:
+                continue
+            schedule, status = _printable(schedule), _printable(status)
+            lanes[cid]["marks"].append({
+                "left": left(at), "status": status, "dry_run": bool(dry_run),
+                "title": f"{cid} {schedule} {fmt_time(at)} {status}{' dry run' if dry_run else ''}",
+            })
+            count += 1
+    for lane in lanes.values():
+        lane["marks"].sort(key=lambda m: SEVERITY.get(m["status"], 0))
+    ticks = []
+    for midnight in _midnights(start, now):
+        at = left(midnight)
+        ticks.append({"left": at, "label": f"{midnight.astimezone(NEW_YORK):%m-%d}",
+                      "start": Decimal(at) < EDGE_START, "label_shown": Decimal(at) <= NOW_ROOM,
+                      "narrow_shown": EDGE_START <= Decimal(at) <= NOW_ROOM_NARROW})
+    return {"lanes": list(lanes.values()), "count": count, "ticks": ticks}
+
+
 def status_page(db_path, season_file, season, clock):
     """Everything the status page shows."""
     now = _utc_now(clock)
@@ -168,11 +312,17 @@ def status_page(db_path, season_file, season, clock):
         errors = _errors(conn, tables)
         order_counts, order_failures = _order_failures(conn, tables)
         model_slots, model_failures = _model_failures(conn, tables)
+        worker = worker_state(heartbeat_path(db_path), now)
+        backups = _backups(db_path, season_file, season, now)
+        tiles = health(conn, tables, season, now, worker, valuations, backups)
+        runs_timeline = timeline(conn, tables, season, now)
     return {
-        "worker": worker_state(heartbeat_path(db_path), now),
+        "worker": worker,
+        "health": tiles,
+        "timeline": runs_timeline,
         "runs": runs,
         "valuations": valuations,
-        "backups": _backups(db_path, season_file, season, now),
+        "backups": backups,
         "errors": errors,
         "data": {"counts": {**order_counts, **valuations["counts"]}, "orders": order_failures,
                  "snapshots": valuations["failures"]},

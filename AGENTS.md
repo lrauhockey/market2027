@@ -16,7 +16,7 @@ Congressional trade disclosures (sources checked, the House Clerk source, reques
 The test season, `SEASON` (dev, test or real), init, reset and the ops commands are in `docs/TEST-RUN.md`.
 Read `docs/RUNBOOK.md` before ops work: the dry run, the launch, sleep and power, failure recovery, the release procedure (tags `season-2027-rN`, `docs/CHANGELOG-season.md`), backups and restore, and `scripts/preflight.py`.
 Valuation snapshots, the SPY benchmark and the leaderboard measures are in `docs/METRICS.md`.
-The read-only leaderboard, competitor and status (`/status`) pages, their status lines, trade reasons, chart, the Season changes card and the sample data command are in `docs/LEADERBOARD.md`.
+The read-only leaderboard, competitor and status (`/status`) pages, their charts (value, drawdown, holdings, return bars, health tiles, run timeline), the drill-down symbol and trade pages, status lines, trade reasons, the Season changes card and the sample data command are in `docs/LEADERBOARD.md`.
 
 Layout: the contest engine (ledger, fills, runner, schedules) lives in `engine/`;
 each strategy lives in `strategies/<name>/` and is registered in
