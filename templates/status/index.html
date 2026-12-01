@@ -5,7 +5,7 @@
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info", "stale": "warning"} %}
 {% from "_macros.html" import when %}
-{% include "leaderboard/_season.html" %}
+{% include "_strip.html" %}
 {% if page %}
 {% set w = page.worker %}
 {% set hl = page.health %}

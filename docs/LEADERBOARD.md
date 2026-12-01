@@ -49,8 +49,8 @@ scan. Opening the database in WAL mode may create its `-wal` and `-shm` files.
 
 What a page shows when it cannot read:
 - no season file: `Season <name> is not initialised.` (200);
-- a season file but no database: the season header and `No season database yet:
-  run venv/bin/python scripts/season.py init` (200);
+- a season file but no database: the header strip with the season items and
+  `No season database yet: run venv/bin/python scripts/season.py init` (200);
 - a read error, as one escaped line `error: <message>` in a card, status 500,
   no traceback: `ValueError` (the season and database do not match, for
   example a database of another season file), `RuntimeError` (the schema
@@ -59,32 +59,48 @@ What a page shows when it cannot read:
   is opened, so on the competitor pages only: the leaderboard reads through
   `engine.metrics`, which does not check it.
 
-## Header and status lines
-The leaderboard, competitor, symbol and trade pages start with the same two cards.
+## Header strip
+Right after the nav, the leaderboard, competitor, symbol and trade pages and
+`/status` show one compact strip (`templates/_strip.html`, a `card strip`
+section labelled `Season and status`). Its items, in this order, each only
+under its condition:
 
-- **Season**: `Active season: <name>`, the start and end in New York time, and
-  the state from the clock, compared in UTC: `The season has not started.` with
-  a `Pre-season` badge before the start, `The season is running.` until the
-  end, `The season has ended.` from the end on.
-- **Test run**: the season named `test` gets a `Test run` badge and `Test
-  season: replaced by the real season on <end> ET` (its end is the real
-  season's start). This is the contest's dry run (`docs/TEST-RUN.md`); manual
-  dry runs are marked in the run history.
-- **Last update**: `Last snapshot: <time> ET` (the newest non-missed snapshot)
-  or `No snapshot yet`, and `Last run: <time> ET` (the newest `runs.created_at`
-  of any competitor) or `No run yet`.
-- **Stale**: when the newest snapshot is `stale`, a `Stale` badge and `The latest
-  snapshot used carried-over prices`. A competitor whose newest snapshot used a
-  carried-over price has its own `stale` badge in its row and on its page.
-- **Overdue**: from the season start on, take the newest scheduled snapshot time
-  `t` that is at least 15 minutes old (`LATE_LIMIT`). When `t` has no
-  `valuations` row of any status, a danger `Overdue` badge and `No snapshot
-  recorded for <t> ET: the worker may be stopped`.
-- **Missed**: the number of missed snapshots with the newest one, and the number
-  of missed runs of all competitors, each as a warning badge when above 0.
+1. `Season <name>`; the season named `test` adds a `Test run` info badge. This
+   is the contest's dry run (`docs/TEST-RUN.md`): its end is the real season's
+   start, when the real season replaces it. Manual dry runs are marked in the
+   run history instead.
+2. The state from the clock, compared in UTC, as one badge: `Pre-season`
+   (warning) before the start, `Running` (success) until the end, `Ended`
+   (muted) from the end on.
+3. `<start> – <end> ET`, both in New York time.
+4. `Last snapshot <time> ET` (the newest non-missed snapshot) or `No snapshot
+   yet`.
+5. When the newest snapshot is `stale`: a `Stale` warning badge and
+   `carried-over prices`. A competitor whose newest snapshot used a
+   carried-over price has its own `stale` badge in its row and on its page.
+6. Overdue: from the season start on, take the newest scheduled snapshot time
+   `t` that is at least 15 minutes old (`LATE_LIMIT`). When `t` has no
+   `valuations` row of any status, a danger `Overdue` badge and `No snapshot
+   recorded for <t> ET: the worker may be stopped`.
+7. `Last run <time> ET` (the newest `runs.created_at` of any competitor) or `No
+   run yet`.
+8. `Missed snapshots <n>`: the number of missed snapshots, as a warning badge
+   when above 0. The status page's Data failures card lists the newest 20 with
+   their times.
+9. `Missed runs <n>`: the number of missed runs of all competitors, shown the
+   same way.
+10. With no season database: `No season database yet: run venv/bin/python
+    scripts/season.py init`.
+
+On the four contest pages, items 1-3 always show, items 4-9 when the season
+database exists and item 10 when it does not. `/status` shows items 1-3 and 10
+only: its health tiles already show the worker, the snapshots and the
+failures. The strip wraps onto more lines in a narrow window; no time,
+count or badge with its label is split across lines, and a long season name
+wraps anywhere.
 
 ## Season changes
-After the header cards the leaderboard page (only) has a **Season changes**
+After the header strip the leaderboard page (only) has a **Season changes**
 card: the entries of `docs/CHANGELOG-season.md` (read from the app's repo root
 by `service.season_changes(path)`; PLAN rule 6). Each line under `## Entries`
 of the form `- YYYY-MM-DD <tag> <kind>: <text>` (kind `launch`, `fix`, `model`
@@ -98,7 +114,7 @@ the card while the rest of the page renders with 200. The card is shown even
 before the season database exists.
 
 ## Leaderboard page
-After the status card, **summary cards**: `Leader` (the first row's name, market
+After the header strip, **summary cards**: `Leader` (the first row's name, market
 and return; `No snapshot yet` before the first snapshot), `S&P 500` (the
 benchmark's return, or `not started`), `Beating the S&P 500` (`N of M`: the rows
 whose return minus the S&P 500 is above 0, of all competitors; `—` while the
@@ -186,7 +202,7 @@ with status `missed`).
 `BTC/USD`). A 404 when the competitor is not in the season, the asset class is
 not `stock`, `crypto` or `option`, or the competitor has neither a fill nor a
 position with that symbol **and** that asset class: a stock and a crypto with
-the same symbol text never mix. It shows the season and status cards; the symbol,
+the same symbol text never mix. It shows the header strip; the symbol,
 its asset class and a link back to the competitor; the open position (quantity,
 average cost, cost basis) or `No open position`; tiles with its fills, buys,
 sells, closed trades, wins and realized P&L (the exact sum of its fills'
@@ -200,7 +216,7 @@ competitor page's columns and reasons.
 ## Trade page
 `/competitor/<id>/trade/<fill_id>`. A 404 when the competitor is not in the
 season or the fill does not exist or is another competitor's. It shows the
-season and status cards; links back to the competitor and the symbol page; the
+header strip; links back to the competitor and the symbol page; the
 **fill** (time, side, symbol, asset class, quantity, price, gross, realized P&L,
 order id) and its **reason**, made by the same code as the Trades row (below).
 
@@ -256,7 +272,7 @@ escape in a reply) is shown escaped as `\ud800`, never an error.
 ## Status page
 `GET /status` (`blueprints/status/`: `routes.py` HTTP only, `service.py` with no
 Flask import) shows how the contest is running, starting with six **health
-tiles** after the season card. It resolves the season and
+tiles** after the header strip. It resolves the season and
 handles a missing season file, a missing database and read errors exactly as
 the other pages (a database without a competitor of the season file is the same
 500 card as on the leaderboard: `error: database <db> has no competitor ...`), and follows the same read-only rules: plain SELECTs only, no
@@ -303,16 +319,27 @@ The cards:
   `running`, hollow for a dry run, each with a tooltip `<competitor id>
   <schedule> <time ET> <status>[ dry run]`. Marks are painted `ok` first and
   `error` last, so a failure is never hidden under frequent `ok` runs. Each New
-  York midnight is a tick labelled `MM-DD` (a label near the left edge is
-  left-aligned; one that would reach the `now` label at the right edge is left
-  out, from further away on a phone), `now` is the right edge, and a legend
-  explains the colours.
+  York midnight is a tick: a day line, drawn in every lane at every window
+  width, and a label `MM-DD` under the lanes. Whether a label shows depends on
+  the tick's place along the track (0 % at the left edge, 100 % at `now`) and
+  on the window width (`EDGE_START`, `NOW_ROOM` and `NOW_ROOM_NARROW` in
+  `blueprints/status/service.py`). In a window wider than 900 px, a label
+  within 4 % of the left edge is left-aligned, and one past 93 %, where it
+  would reach the `now` label, is left out. In a window 900 px wide or less,
+  only the labels from 4 % to 85 % show: the left-edge label is left out too,
+  and labels are left out from further away from `now`. `now` is the right
+  edge, and a legend explains the colours.
   `No runs in the last 7 days` with none.
 - **Backups**: the newest backup of this season (`engine.backup.latest_backup`)
   with its time and path, or `No backup yet`; a `Backup overdue` warning when
   the season has started and the newest backup (or, with none, the season
-  start) is more than 26 hours old. A backup folder or `.toml` that cannot be
-  read is one escaped `error:` line in this card; the rest of the page shows.
+  start) is more than 26 hours old. A backup `.toml` that cannot be read (a
+  `.toml` that is a folder, for example) is one escaped `error:` line in this
+  card while the rest of the page shows. A season file that cannot be read
+  fails the whole page with a 500, as in "Read-only". A `backups/`
+  folder that cannot be listed reads as empty (`Path.glob` drops the error), so
+  the card shows `No backup yet`, and `Backup overdue` once the season start is
+  more than 26 hours old.
 - **Errors**: the newest 20 runs of any competitor with status `error` or
   `interrupted`: time, competitor, schedule, status and error, or `No errors`.
 - **Data failures**: the season counts of `run_orders` rejected with

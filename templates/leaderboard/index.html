@@ -3,9 +3,8 @@
 {% block content %}
 {% from "_macros.html" import sign %}
 {% macro spark(trend, classes) %}{% if trend %}<svg class="spark" viewBox="0 0 80 24" aria-hidden="true"><g class="{{ classes }}">{% if trend.points %}<polyline points="{{ trend.points }}"/>{% else %}<circle cx="{{ trend.dot[0] }}" cy="{{ trend.dot[1] }}" r="2.5"/>{% endif %}</g></svg>{% else %}—{% endif %}{% endmacro %}
-{% include "leaderboard/_season.html" %}
+{% include "_strip.html" %}
 {% if page %}
-{% include "leaderboard/_status.html" %}
 {% set sm = page.summary %}
 <div class="tiles summary">
   <div class="card tile">

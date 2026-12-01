@@ -316,7 +316,8 @@ def test_missing_season_file_missing_database_and_locked_database(s, monkeypatch
         assert no_file.status_code == 200 and "is not initialised." in no_file.get_data(as_text=True)
         no_db = create_app(lambda: NOW, db_path=s.tmp / "none.db", season_file=s.season_file).test_client().get(url)
         assert no_db.status_code == 200
-        assert "No season database yet: run venv/bin/python scripts/season.py init" in no_db.get_data(as_text=True)
+        assert ("No season database yet: run venv/bin/python scripts/season.py init"
+                in text(no_db.get_data(as_text=True)))
     assert not (s.tmp / "none.db").exists()
     monkeypatch.setattr(ledger, "BUSY_TIMEOUT_MS", 100)
     conn = sqlite3.connect(s.db, isolation_level=None)
@@ -335,6 +336,28 @@ def test_missing_season_file_missing_database_and_locked_database(s, monkeypatch
 def test_the_nav_links_leaderboard_and_status(s):
     html = s.page("/")
     assert '<a href="/">Leaderboard</a>' in html and '<a href="/status">Status</a>' in html
+
+
+def strip(html):
+    match = re.search(r'<section class="card strip" aria-label="Season and status">(.*?)</section>', html, re.DOTALL)
+    assert html.count('class="card strip"') == 1 and not re.search(r'class="card (season|status)"', html)
+    return " ".join(re.sub(r"<[^>]+>", "", match[1]).split())
+
+
+def test_the_strip_shows_only_the_season_items(s):
+    s.tables()
+    s.valuation(ny(2027, 1, 7, 16, 0), "missed")
+    s.run("wheel", "checks", ny(2027, 1, 8, 15, 55), "missed")
+    assert strip(s.page()) == "Season 2027 Running 2027-01-04 09:30 – 2027-12-31 16:00 ET"
+    assert "Missed snapshots" in strip(s.page("/"))
+
+
+def test_the_strip_without_a_database(s):
+    client = create_app(lambda: NOW, db_path=s.tmp / "none.db", season_file=s.season_file).test_client()
+    for url in ("/", "/status"):
+        assert strip(client.get(url).get_data(as_text=True)) == (
+            "Season 2027 Running 2027-01-04 09:30 – 2027-12-31 16:00 ET"
+            " No season database yet: run venv/bin/python scripts/season.py init")
 
 
 # ---- the Season changes card (AC 10) ----
@@ -406,7 +429,7 @@ def test_the_committed_changelog_reads(s):
 
 # ---- round 2: read errors ----
 
-def test_an_unreadable_backup_folder_is_an_error_line_in_its_card(s):
+def test_an_unreadable_backup_toml_is_an_error_line_in_its_card(s):
     s.tables()
     folder = s.tmp / "backups"
     folder.mkdir()
@@ -416,6 +439,22 @@ def test_an_unreadable_backup_folder_is_an_error_line_in_its_card(s):
     backups = card(html, "backups")
     assert '<p class="error-line">error: [Errno 21] Is a directory:' in backups
     assert "Traceback" not in html and "No errors" in html and "Worker stopped" in html
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list a folder with mode 000")
+def test_a_backup_folder_that_cannot_be_listed_reads_as_empty(s):
+    s.tables()
+    folder = s.tmp / "backups"
+    folder.mkdir()
+    backup(s.db, s.season_file, s.season, ny(2027, 1, 7, 14, 0))
+    folder.chmod(0o000)
+    try:
+        html = s.page()
+    finally:
+        folder.chmod(0o755)
+    backups = card(html, "backups")
+    assert "No backup yet" in text(backups) and "error:" not in backups
+    assert "Backup overdue" in html and "Traceback" not in html
 
 
 def test_a_database_of_another_season_is_500_as_on_the_leaderboard(s, tmp_path):

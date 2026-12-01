@@ -104,11 +104,22 @@ from the season clone exactly as the real season will run.
 
    Wait for `started worker (pid N)`. The status page shows `Worker running`
    again. The 15-minute rule (`docs/RUNNER.md`) decides what each slot of the
-   gap became: a slot 15 minutes late or more at the restart is recorded
-   `missed` and never replayed; a younger one (the last few 5-minute `checks`
-   before the restart) runs once at the restart and shows `ok`. So the
-   leaderboard's missed runs count has grown, and each competitor's page lists
-   the gap's older slots as `missed` and its last ones as `ok`.
+   gap became; the worker takes them in time order at the restart:
+   - every slot of the gap that was 15 minutes late or more at the restart is
+     recorded `missed` and never replayed, and a younger one runs at the
+     restart (`ok`, or `error` if it fails);
+   - during market hours, the 5-minute `checks` (trailing stop, congress and
+     the wheel) show the gap's older slots as `missed` and the last two or
+     three as run;
+   - a 30-minute schedule (the AI stock and oversold `stops`, the AI crypto
+     `stops`) has one or two slots in the gap, each `missed` or run by the same
+     rule;
+   - outside market hours only the AI crypto competitors have slots in the gap.
+
+   So after a drill in market hours the leaderboard's missed runs count
+   (`Missed runs` in the header strip) has grown; outside market hours it grows
+   only if an AI crypto slot of the gap was 15 minutes late or more at the
+   restart.
 
 ## Launch (2027-01-01 to 2027-01-04)
 
@@ -149,11 +160,15 @@ from the season clone exactly as the real season will run.
 7. Monday 2027-01-04, before 09:30 ET: the status page shows `Worker running`
    and every competitor's next run at `2027-01-04 09:30 ET` (the page shows the
    earliest slot of each competitor: `stops`, `checks` or the congress `pick`).
-8. After 09:45 ET: the status page shows `ok` last scheduled runs, and the first
-   runs of the day are on each competitor's page as `ok`: the congress `pick`
-   at 09:30, the trailing-stop `pick` and the congress `mirror` at 09:35, the
-   wheel's `open` at 09:40, and the AI stock `decide` and the oversold `scan` at
-   09:45 ET.
+8. Between 10:00 and 12:00 ET: the status page shows `ok` last scheduled runs,
+   and the first runs of the day are on each competitor's page as `ok`: the
+   congress `pick` at 09:30, the trailing-stop `pick` and the congress `mirror`
+   at 09:35, the wheel's `open` at 09:40, and the AI stock `decide` and the
+   oversold `scan` at 09:45 ET. By 10:00 the 09:45 runs (the AI stock `decide`
+   makes model calls) have ended, and before 12:00 the first runs are still
+   among the newest 50 runs that a competitor's page lists: the 5-minute
+   `checks` of trailing stop, congress and the wheel push them off the list
+   after that.
 9. After 16:00 ET: the first snapshot is on the leaderboard and the status page.
 10. After 17:00 ET: the first backup is on the status page.
 
@@ -262,11 +277,39 @@ In the season clone:
    venv/bin/python scripts/season.py backup
    ```
 
-   Wait for `backup data/backups/...`. The first release into a clone whose
-   code is older than this procedure (the test clone before its first dry-run
-   tag) has no `backup` command: it prints `invalid choice: 'backup'` and exits
-   2. Then go on, and run this backup command after step 8 instead, before
-   step 9 (the new code backs up the same database; nothing runs in between).
+   What it prints decides what to do:
+
+   - `backup data/backups/...` (the full path): the code has `backup` and the
+     database exists. Go on.
+   - `invalid choice: 'backup'` (exit 2): the code is older than this procedure
+     (the test clone before its first dry-run tag) and has no `backup` command.
+     Go on, and run this backup command after step 8 instead, before step 9
+     (the new code backs up the same database; nothing runs in between). Wait
+     there for `backup data/backups/...`; if it prints the `error: no database
+     ...` line instead, follow the matching case below at that point.
+   - With `SEASON=test`, `error: no database at .../data/test.db: run
+     venv/bin/python scripts/season.py init` (exit 2): a new clone whose test
+     season was never initialised. There is nothing to back up: go on, and
+     after step 8, before step 9, create the test season with the new code:
+
+     ```bash
+     venv/bin/python scripts/season.py init
+     ```
+
+     Wait for `initialised season test: database .../data/test.db, ...`. Step
+     9's preflight then finds the database.
+   - With `SEASON=real`, `error: no database at .../data/season.db: run
+     venv/bin/python scripts/season.py init` (exit 2). Never `init` a started
+     real season. Before the season start (a release between Launch steps 3
+     and 4) there is nothing to back up yet: go on, and after step 8, before
+     step 9, create the database as in Launch step 4 (`season.py init`, wait for
+     `initialised season 2027: ...`). Step 10 then starts the app and the
+     worker, so when you go back to the Launch, skip Launch step 4 (the
+     database exists: `init` would print `error: season database already
+     exists: ...`), run step 5, and in step 6 run only `ops.py status` (both
+     already run). From the season start on, the database is lost: stop the
+     release here and follow Failure recovery case 9 (restore the newest
+     backup).
 7. Check the clone has no local changes:
 
    ```bash
@@ -304,8 +347,9 @@ In the season clone:
     ```
 
     Wait for `app running` and `worker running`, then open `/status`:
-    `Worker running` and the Season changes card on the leaderboard shows the
-    new entry.
+    `Worker running`. For a season tag the Season changes card on the
+    leaderboard shows the new entry; a dry-run tag has no entry (step 2 was
+    skipped), so the card is unchanged.
 
 Rollback, when the tests or preflight fail or the worker stops with `database
 schema version is N, this code expects M`: stop, check out the previous tag,

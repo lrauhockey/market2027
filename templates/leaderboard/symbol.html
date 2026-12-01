@@ -5,9 +5,8 @@
 {% block content %}
 {% from "_macros.html" import sign %}
 {% set competitor = season.competitors|selectattr("id", "equalto", competitor_id)|first %}
-{% include "leaderboard/_season.html" %}
+{% include "_strip.html" %}
 {% if page %}
-{% include "leaderboard/_status.html" %}
 <div class="card symbol-head">
   <h1 class="mono sym-head">{{ page.symbol }}</h1>
   <p><span class="secondary">{{ page.asset_class }}</span> · <a href="{{ url_for('leaderboard.competitor', competitor_id=competitor_id) }}">{{ competitor.name }} ({{ competitor.market }})</a></p>
