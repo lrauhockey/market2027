@@ -740,8 +740,8 @@ def chart(season, history, competitor_ids, markets=False):
         return {"empty": True, "series": []}
     low, high = min(values), max(values)
     result = _plot("value", lines, y_axis(low, high), fmt_money, fmt_money_tick)
-    result.update(low=low, high=high, low_label=fmt_money(low), high_label=fmt_money(high), markets=list(dict.fromkeys(c.market for c in season.competitors))
-                  if markets else [])
+    result.update(low=low, high=high, low_label=fmt_money(low), high_label=fmt_money(high),
+                  markets=list(dict.fromkeys(c.market for c in season.competitors)) if markets else [])
     return result
 
 

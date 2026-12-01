@@ -1,4 +1,5 @@
 {# The Trades card: set `trades` (service._trades rows, newest first) and `competitor_id`. #}
+{% from "_macros.html" import sign %}
 <div class="card">
   <h2>Trades</h2>
 {% if trades %}
@@ -12,7 +13,7 @@
           <td class="mono {{ t.symbol|token }}"><a href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=t.asset_class, symbol=t.symbol) }}">{{ t.symbol }}</a></td><td>{{ t.asset_class }}</td>
           <td class="mono num">{{ t.quantity|decimal }}</td><td class="mono num">{{ t.price|decimal }}</td>
           <td class="mono num">{{ t.gross|money }}</td>
-          <td class="mono num{% if t.realized is not none and t.realized > 0 %} positive{% elif t.realized is not none and t.realized < 0 %} negative{% endif %}">{{ t.realized|money }}</td>
+          <td class="mono num {{ sign(t.realized) }}">{{ t.realized|money }}</td>
           <td>{{ t.schedule or "—" }}</td>
           <td class="reason" data-col="reason">{{ t.reason or "—" }}</td>
         </tr>
