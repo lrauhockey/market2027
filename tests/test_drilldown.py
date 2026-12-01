@@ -641,14 +641,33 @@ def test_timeline_day_labels_near_the_ends(tmp_path):
         shown = re.findall(r'<span class="([^"]*)" style="left: [\d.]+%">(\d\d-\d\d)</span>', timeline)
         assert hidden is None or hidden not in [label for _c, label in shown]
         if start:
-            assert shown[0] == ("start", start)
+            assert shown[0] == ("start wide-only", start)  # left-aligned; left out on a narrow track
         assert all("start" not in c for c, _l in shown[1:])
     with closing(connect(s.db)) as conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        late = status_service.timeline(conn, tables, s.season, datetime(2027, 1, 8, 10, 0, tzinfo=NEW_YORK))["ticks"]
-    assert (late[-1]["label"], late[-1]["label_shown"], late[-1]["phone_shown"]) == ("01-08", True, False)
+        late = status_service.timeline(conn, tables, s.season, datetime(2027, 1, 8, 12, 0, tzinfo=NEW_YORK))["ticks"]
+    assert (late[-1]["label"], late[-1]["label_shown"], late[-1]["narrow_shown"]) == ("01-08", True, False)
     css = (ROOT / "static" / "css" / "base.css").read_text()
-    assert re.search(r"\.lane-ticks \.wide-only \{\s*display: none;", css)
+    assert re.search(r"@media \(max-width: 900px\) \{\s*\.lane-ticks \.wide-only \{\s*display: none;", css)
+
+
+def test_timeline_day_label_flags_at_each_time_of_day(tmp_path):
+    # A label shown on a narrow track is never left-aligned, so neighbouring centred labels keep their gap.
+    s = Setup(tmp_path)
+    s.tables()
+    with closing(connect(s.db)) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for hour, minute in ((0, 20), (9, 30), (17, 30), (20, 0), (23, 50)):
+            now = datetime(2027, 1, 8, hour, minute, tzinfo=NEW_YORK)
+            ticks = status_service.timeline(conn, tables, s.season, now)["ticks"]
+            for t in ticks:
+                left = D(t["left"])
+                assert t["start"] == (left < 4)
+                assert t["label_shown"] == (left <= 93)
+                assert t["narrow_shown"] == (4 <= left <= 85), (now, t)
+            assert all(not t["start"] for t in ticks if t["narrow_shown"])
+        first = status_service.timeline(conn, tables, s.season, datetime(2027, 1, 8, 23, 50, tzinfo=NEW_YORK))["ticks"][0]
+    assert (first["label"], first["start"], first["narrow_shown"]) == ("01-02", True, False)
 
 
 def test_run_timeline_empty(tmp_path):

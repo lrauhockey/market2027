@@ -42,9 +42,11 @@ ONE_MICROSECOND = timedelta(microseconds=1)
 # Timeline marks are painted in this order, so a failure is never hidden under later ok runs.
 SEVERITY = {"ok": 0, "running": 1, "missed": 2, "interrupted": 2, "error": 3}
 # Day labels (5 characters, centred) this close to an end would cross the edge or the `now` label, in %.
+# A narrow track (900 px wide windows and less) has a day every 40 px or so, which fits a centred label
+# but not a left-aligned one, so it also leaves out the label of a midnight at the left edge.
 EDGE_START = Decimal(4)
-NOW_ROOM = Decimal(95)
-NOW_ROOM_PHONE = Decimal(85)
+NOW_ROOM = Decimal(93)
+NOW_ROOM_NARROW = Decimal(85)
 
 
 def _clean(row):
@@ -261,7 +263,8 @@ def _midnights(start, now):
 def timeline(conn, tables, season, now):
     """One lane per competitor (season order) of its runs over [now - 7 days, now], by slot time (created
     time for a manual run), each placed as a % of the window and painted ok first, error last. Day labels
-    near the left edge are left-aligned; those that would reach the `now` label are left out (wider on a phone)."""
+    near the left edge are left-aligned (left out on a narrow track); those that would reach the `now` label are
+    left out (from further away on a narrow track)."""
     now = now.astimezone(UTC)
     start = now - WEEK
     span = Decimal(WEEK // ONE_MICROSECOND)
@@ -290,8 +293,8 @@ def timeline(conn, tables, season, now):
     for midnight in _midnights(start, now):
         at = left(midnight)
         ticks.append({"left": at, "label": f"{midnight.astimezone(NEW_YORK):%m-%d}",
-                      "start": Decimal(at) < EDGE_START,
-                      "label_shown": Decimal(at) <= NOW_ROOM, "phone_shown": Decimal(at) <= NOW_ROOM_PHONE})
+                      "start": Decimal(at) < EDGE_START, "label_shown": Decimal(at) <= NOW_ROOM,
+                      "narrow_shown": EDGE_START <= Decimal(at) <= NOW_ROOM_NARROW})
     return {"lanes": list(lanes.values()), "count": count, "ticks": ticks}
 
 

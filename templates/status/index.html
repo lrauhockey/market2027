@@ -107,7 +107,7 @@
       <span></span>
       <div class="lane-ticks mono">
 {% for t in tl.ticks %}{% if t.label_shown %}
-        <span class="{% if t.start %}start{% endif %}{% if not t.phone_shown %} wide-only{% endif %}" style="left: {{ t.left }}%">{{ t.label }}</span>
+        <span class="{% if t.start %}start{% endif %}{% if not t.narrow_shown %} wide-only{% endif %}" style="left: {{ t.left }}%">{{ t.label }}</span>
 {% endif %}{% endfor %}
         <span class="now-label">now</span>
       </div>

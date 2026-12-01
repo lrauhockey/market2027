@@ -834,6 +834,14 @@ table.data tr.this-fill td {
   color: var(--text-secondary);
 }
 
+/* ---- narrow timeline tracks (the server marks labels too near an end for them) ---- */
+
+@media (max-width: 900px) {
+  .lane-ticks .wide-only {
+    display: none;
+  }
+}
+
 /* ---- phone width ---- */
 
 @media (max-width: 600px) {
@@ -858,8 +866,7 @@ table.data tr.this-fill td {
     min-width: 240px;
   }
 
-  .x-ticks .minor,
-  .lane-ticks .wide-only {
+  .x-ticks .minor {
     display: none;
   }
 
