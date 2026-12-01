@@ -367,21 +367,24 @@ and price charts use the same component.
   line shown, its value then or `—`. The plot takes focus: Left and Right move
   the guide from snapshot to snapshot, Escape hides it. Leaving the plot with a
   mouse, tapping or clicking outside it, or moving the focus away also hides it.
-  On a phone the tooltip spans the plot's width just under its x axis. The data comes from the
-  server as JSON (`|tojson`) and is written with `textContent`.
+  On a phone the tooltip spans the plot's width just under its x axis. The
+  data comes from the server as JSON (`|tojson`) and is written with
+  `textContent`.
 - **Filters**: each line has a legend entry (the name and market) with a
   checkbox, checked by default; the leaderboard also has one checkbox per market
   of the season, in season order. A competitor line shows only when its own and
   its market's boxes are checked (the benchmark has only its own); hidden lines
   leave the tooltip, and the y scale never changes. With scripts off every line
   shows.
-- **Price chart** (symbol page): the tooltip, `Low` and `High` show each price
-  with its own decimal places, at least cents (`$0.1523`), so a sub-dollar
-  price is never rounded; tick labels follow the axis rule above. The benchmark line is `--text-primary` and
-thicker; competitors cycle through the info, success, warning and danger
-colours and `--text-secondary`, solid then dashed, by season order, so all ten
-differ. A line with one point is a dot. With no snapshot the chart says `No
-snapshots yet`.
+- **Lines**: on the value chart the benchmark line is `--text-primary` and
+  thicker; competitors cycle through the info, success, warning and danger
+  colours and `--text-secondary`, solid then dashed, by season order, so all
+  ten differ. A line with one point is a dot. With no snapshot the chart says
+  `No snapshots yet`.
+- **Price chart** (symbol page): one line of the symbol's prices with the fill
+  markers. The tooltip, `Low` and `High` show each price with its own decimal
+  places, at least cents (`$0.1523`), so a sub-dollar price is never rounded;
+  tick labels follow the axis rule above. With no price it says `No prices yet`.
 
 ## Layout
 `static/css/base.css` holds every colour as a variable in `:root`
