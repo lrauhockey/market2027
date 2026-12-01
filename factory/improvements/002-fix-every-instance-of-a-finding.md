@@ -1,4 +1,4 @@
-status: applied
+status: revert-proposed
 target: factory/lessons.md
 scope: kit
 targets: 004, 008
@@ -27,3 +27,6 @@ repeats an earlier round's finding in another function.
   other places doing that conversion), fix and test each one, and list them
   under the finding in build.md.
 ```
+
+## Result
+revert: 3 runs after 016 (017-operations-season-launch, 018-graphical-pages-drilldown, 019-docs-gaps-compact-header). Target 004 recurred in 017; 008 did not recur in any of them. (The `measure: rounds` it also names went 3, 3, 2 over those runs, but the `targets:` rule decides.)
