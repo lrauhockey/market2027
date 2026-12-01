@@ -868,6 +868,10 @@ table.data tr.this-fill td {
     padding: 12px;
   }
 
+  .strip {
+    padding: 8px 12px;
+  }
+
   table.data td.name {
     min-width: 0;
     max-width: 140px;
