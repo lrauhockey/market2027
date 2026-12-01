@@ -333,9 +333,10 @@ The cards:
 - **Backups**: the newest backup of this season (`engine.backup.latest_backup`)
   with its time and path, or `No backup yet`; a `Backup overdue` warning when
   the season has started and the newest backup (or, with none, the season
-  start) is more than 26 hours old. A season file or a backup `.toml` that
-  cannot be read (a `.toml` that is a folder, for example) is one escaped
-  `error:` line in this card while the rest of the page shows. A `backups/`
+  start) is more than 26 hours old. A backup `.toml` that cannot be read (a
+  `.toml` that is a folder, for example) is one escaped `error:` line in this
+  card while the rest of the page shows. A season file that cannot be read
+  fails the whole page with a 500, as in "Read-only". A `backups/`
   folder that cannot be listed reads as empty (`Path.glob` drops the error), so
   the card shows `No backup yet`, and `Backup overdue` once the season start is
   more than 26 hours old.
