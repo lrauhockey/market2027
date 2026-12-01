@@ -4,8 +4,7 @@
 
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info", "stale": "warning"} %}
-{# A time that wraps only between its date and its clock time. #}
-{% macro when(value) %}{% if value is none %}—{% else %}{% set p = (value|et).rsplit(" ", 2) %}<span class="nowrap">{{ p[0] }}</span> <span class="nowrap">{{ p[1] }} {{ p[2] }}</span>{% endif %}{% endmacro %}
+{% from "_macros.html" import when %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% set w = page.worker %}
@@ -107,9 +106,9 @@
     <div class="lane lane-axis" aria-hidden="true">
       <span></span>
       <div class="lane-ticks mono">
-{% for t in tl.ticks %}
-        <span style="left: {{ t.left }}%">{{ t.label }}</span>
-{% endfor %}
+{% for t in tl.ticks %}{% if t.label_shown %}
+        <span class="{% if t.start %}start{% endif %}{% if not t.phone_shown %} wide-only{% endif %}" style="left: {{ t.left }}%">{{ t.label }}</span>
+{% endif %}{% endfor %}
         <span class="now-label">now</span>
       </div>
     </div>

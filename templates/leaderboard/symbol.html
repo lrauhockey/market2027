@@ -3,6 +3,7 @@
 {% block title %}{% if page %}{{ page.symbol }} · {% endif %}Market 2027{% endblock %}
 
 {% block content %}
+{% from "_macros.html" import sign %}
 {% set competitor = season.competitors|selectattr("id", "equalto", competitor_id)|first %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
@@ -27,7 +28,7 @@
     <div><dt>Sells</dt><dd class="mono" data-col="sells">{{ n.sells|int }}</dd></div>
     <div><dt>Closed trades</dt><dd class="mono" data-col="closed">{{ n.closed|int }}</dd></div>
     <div><dt>Wins</dt><dd class="mono" data-col="wins">{{ n.wins|int }}</dd></div>
-    <div><dt>Realized P&amp;L</dt><dd class="mono{% if page.realized > 0 %} positive{% elif page.realized < 0 %} negative{% endif %}" data-col="realized">{{ page.realized|money }}</dd></div>
+    <div><dt>Realized P&amp;L</dt><dd class="mono {{ sign(page.realized) }}" data-col="realized">{{ page.realized|money }}</dd></div>
   </dl>
 </div>
 

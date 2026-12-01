@@ -46,8 +46,8 @@
     </div>
   </div>
   <div class="chart-labels">
-{% if chart.low is defined %}
-    <span>Low <span class="mono">{{ chart.low|money }}</span> · High <span class="mono">{{ chart.high|money }}</span></span>
+{% if chart.low_label is defined %}
+    <span>Low <span class="mono">{{ chart.low_label }}</span> · High <span class="mono">{{ chart.high_label }}</span></span>
 {% endif %}
     <span><span class="mono">{{ chart.first }}</span> to <span class="mono">{{ chart.last }}</span></span>
 {% if chart.markers %}
@@ -106,6 +106,8 @@
       plot.addEventListener("pointermove", function (e) { show(nearest(e.clientX)); });
       plot.addEventListener("pointerdown", function (e) { show(nearest(e.clientX)); });
       plot.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") { hide(); } });
+      plot.addEventListener("blur", hide);
+      document.addEventListener("pointerdown", function (e) { if (current >= 0 && !plot.contains(e.target)) { hide(); } });
       plot.addEventListener("keydown", function (e) {
         var last = data.times.length - 1;
         if (e.key === "ArrowRight") { show(current < 0 ? 0 : Math.min(last, current + 1)); e.preventDefault(); }

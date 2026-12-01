@@ -4,7 +4,7 @@
 
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
-{% macro sign(value) %}{% if value is not none and value > 0 %}positive{% elif value is not none and value < 0 %}negative{% endif %}{% endmacro %}
+{% from "_macros.html" import sign %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
 {% include "leaderboard/_status.html" %}

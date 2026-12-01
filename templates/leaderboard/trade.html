@@ -4,6 +4,7 @@
 
 {% block content %}
 {% set badges = {"ok": "success", "error": "danger", "missed": "warning", "interrupted": "warning", "running": "info"} %}
+{% from "_macros.html" import when, sign %}
 {% set competitor = season.competitors|selectattr("id", "equalto", competitor_id)|first %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
@@ -14,14 +15,14 @@
   <p><a href="{{ url_for('leaderboard.competitor', competitor_id=competitor_id) }}">{{ competitor.name }} ({{ competitor.market }})</a>
     · <a class="mono {{ t.symbol|token }}" href="{{ url_for('leaderboard.symbol', competitor_id=competitor_id, asset_class=t.asset_class, symbol=t.symbol) }}">{{ t.symbol }}</a> <span class="secondary">{{ t.asset_class }}</span></p>
   <dl class="measures tiled">
-    <div><dt>Time</dt><dd class="mono" data-col="time">{{ t.filled_at|et }}</dd></div>
+    <div><dt>Time</dt><dd class="mono" data-col="time">{{ when(t.filled_at) }}</dd></div>
     <div><dt>Side</dt><dd data-col="side">{{ t.side }}</dd></div>
     <div><dt>Symbol</dt><dd class="mono {{ t.symbol|token }}" data-col="symbol">{{ t.symbol }}</dd></div>
     <div><dt>Asset class</dt><dd data-col="asset_class">{{ t.asset_class }}</dd></div>
     <div><dt>Quantity</dt><dd class="mono" data-col="quantity">{{ t.quantity|decimal }}</dd></div>
     <div><dt>Price</dt><dd class="mono" data-col="price">{{ t.price|decimal }}</dd></div>
     <div><dt>Gross</dt><dd class="mono" data-col="gross">{{ t.gross|money }}</dd></div>
-    <div><dt>Realized P&amp;L</dt><dd class="mono{% if t.realized is not none and t.realized > 0 %} positive{% elif t.realized is not none and t.realized < 0 %} negative{% endif %}" data-col="realized">{{ t.realized|money }}</dd></div>
+    <div><dt>Realized P&amp;L</dt><dd class="mono {{ sign(t.realized) }}" data-col="realized">{{ t.realized|money }}</dd></div>
     <div><dt>Order id</dt><dd class="mono" data-col="order_id">{{ t.order_id }}</dd></div>
   </dl>
   <h3>Reason</h3>
@@ -35,11 +36,11 @@
   <dl class="measures tiled">
     <div><dt>Run</dt><dd class="mono" data-col="run_id">{{ run.id }}</dd></div>
     <div><dt>Schedule</dt><dd data-col="schedule">{{ run.schedule }}</dd></div>
-    <div><dt>Slot</dt><dd class="mono">{% if run.slot_at %}{{ run.slot_at|et }}{% else %}manual{% endif %}</dd></div>
+    <div><dt>Slot</dt><dd class="mono">{% if run.slot_at %}{{ when(run.slot_at) }}{% else %}manual{% endif %}</dd></div>
     <div><dt>Trigger</dt><dd>{{ run.trigger }}</dd></div>
     <div><dt>Status</dt><dd><span class="badge badge-{{ badges.get(run.status, 'muted') }}">{{ run.status }}</span>{% if run.dry_run %} <span class="badge badge-info">dry run</span>{% endif %}</dd></div>
-    <div><dt>Started</dt><dd class="mono">{{ run.started_at|et }}</dd></div>
-    <div><dt>Ended</dt><dd class="mono">{{ run.ended_at|et }}</dd></div>
+    <div><dt>Started</dt><dd class="mono">{{ when(run.started_at) }}</dd></div>
+    <div><dt>Ended</dt><dd class="mono">{{ when(run.ended_at) }}</dd></div>
     <div><dt>Orders</dt><dd class="mono">{{ run.order_count|int }}</dd></div>
   </dl>
 {% if run.error %}

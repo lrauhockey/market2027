@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-{% macro sign(value) %}{% if value is not none and value > 0 %}positive{% elif value is not none and value < 0 %}negative{% endif %}{% endmacro %}
+{% from "_macros.html" import sign %}
 {% macro spark(trend, classes) %}{% if trend %}<svg class="spark" viewBox="0 0 80 24" aria-hidden="true"><g class="{{ classes }}">{% if trend.points %}<polyline points="{{ trend.points }}"/>{% else %}<circle cx="{{ trend.dot[0] }}" cy="{{ trend.dot[1] }}" r="2.5"/>{% endif %}</g></svg>{% else %}—{% endif %}{% endmacro %}
 {% include "leaderboard/_season.html" %}
 {% if page %}
@@ -27,7 +27,7 @@
   </div>
   <div class="card tile">
     <p class="tile-title">AI cost</p>
-    <p class="tile-value mono" data-col="total_cost">{{ sm.cost|cost }}{% if sm.unpriced > 0 %} ({{ sm.unpriced|int }} unpriced){% endif %}</p>
+    <p class="tile-value mono" data-col="total_cost"><span class="nowrap">{{ sm.cost|cost }}</span>{% if sm.unpriced > 0 %} <span class="nowrap">({{ sm.unpriced|int }} unpriced)</span>{% endif %}</p>
   </div>
 </div>
 {% endif %}

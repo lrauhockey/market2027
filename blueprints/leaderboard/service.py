@@ -1,4 +1,4 @@
-"""What the leaderboard and competitor pages show, read from a season database.
+"""What the leaderboard, competitor, symbol and trade pages show, read from a season database.
 
 Read-only: no table, row, file or directory is ever created or changed. The
 caller passes the season, the database path and the clock; nothing here loads a
@@ -45,6 +45,30 @@ def fmt_money(value):
     amount = _decimal(value).quantize(CENT, ROUND_HALF_UP)
     sign = "-" if amount < 0 else ""
     return f"{sign}${abs(amount):,.2f}"
+
+
+def _places(value):
+    """The decimal places a Decimal needs to show itself exactly, at least 2."""
+    return max(2, -value.normalize().as_tuple().exponent)
+
+
+def _money_places(value, places):
+    amount = value.quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP)
+    sign = "-" if amount < 0 else ""
+    return f"{sign}${abs(amount):,.{places}f}"
+
+
+def fmt_price(value):
+    """A market price as money with its own places, at least cents: `$0.1523`, `$210.29`."""
+    if value is None:
+        return NONE
+    value = _decimal(value)
+    return _money_places(value, _places(value))
+
+
+def fmt_money_tick(value, step):
+    """A money axis tick with as many places as its step needs, at least cents: `$0.155`."""
+    return _money_places(value, _places(step))
 
 
 def fmt_signed_pct(value):
@@ -430,8 +454,9 @@ def price_chart(symbol, prices, fills):
                 f"{f['side']} {f['quantity']} at {f['price']} {fmt_time(f['filled_at'])}") for f in fills]
     values = [v for _a, v in prices] + [m[1] for m in markers]
     line = {"key": "price", "label": symbol, "classes": "line-color-0", "market": None, "points": prices}
-    result = _plot("price", [line], y_axis(min(values), max(values)), fmt_money, fmt_money, markers)
-    result.update(low=min(values), high=max(values), markers_count=len(markers), markets=[])
+    low, high = min(values), max(values)
+    result = _plot("price", [line], y_axis(low, high), fmt_price, fmt_money_tick, markers)
+    result.update(low=low, high=high, low_label=fmt_price(low), high_label=fmt_price(high), markets=[])
     return result
 
 
@@ -639,7 +664,7 @@ def _plot(chart_id, lines, axis, fmt, tick_fmt, markers=()):
     """An SVG line chart with axes and hover data, every coordinate a Decimal written with 2 places.
 
     `lines`: [{"key", "label", "classes", "market", "points": [(at, value)]}]; `axis`: (bottom, top, ticks);
-    `fmt` formats a value for the tooltip, `tick_fmt` a tick; `markers`: [(at, value, classes, title)].
+    `fmt` formats a value for the tooltip, `tick_fmt(tick, step)` a tick; `markers`: [(at, value, classes, title)].
     Needs at least one point.
     """
     times = sorted({at for line in lines for at, _v in line["points"]})
@@ -674,7 +699,8 @@ def _plot(chart_id, lines, axis, fmt, tick_fmt, markers=()):
         x_marks.append({"x": _coord(x(at)), "left": left, "label": label, "align": _align(left), "minor": n % 2 == 1})
     return {
         "empty": False, "id": chart_id, "width": WIDTH, "height": HEIGHT, "series": series,
-        "y_ticks": [{"y": _coord(y(t)), "top": _share(y(t), HEIGHT), "label": tick_fmt(t)} for t in ticks],
+        "y_ticks": [{"y": _coord(y(t)), "top": _share(y(t), HEIGHT), "label": tick_fmt(t, ticks[1] - ticks[0])}
+                    for t in ticks],
         "x_ticks": x_marks,
         "markers": [{"cx": _coord(x(at)), "cy": _coord(y(value)), "classes": classes, "title": title}
                     for at, value, classes, title in markers],
@@ -684,8 +710,8 @@ def _plot(chart_id, lines, axis, fmt, tick_fmt, markers=()):
     }
 
 
-def _tick_pct(value):
-    """A drawdown tick: `0%`, `2.5%` (the depth, unsigned)."""
+def _tick_pct(value, _step):
+    """A drawdown tick: `0%`, `2.5%` (the depth, unsigned, exact)."""
     return f"{abs(value).normalize():f}%"
 
 
@@ -713,8 +739,8 @@ def chart(season, history, competitor_ids, markets=False):
     if not values:
         return {"empty": True, "series": []}
     low, high = min(values), max(values)
-    result = _plot("value", lines, y_axis(low, high), fmt_money, fmt_money)
-    result.update(low=low, high=high, markets=list(dict.fromkeys(c.market for c in season.competitors))
+    result = _plot("value", lines, y_axis(low, high), fmt_money, fmt_money_tick)
+    result.update(low=low, high=high, low_label=fmt_money(low), high_label=fmt_money(high), markets=list(dict.fromkeys(c.market for c in season.competitors))
                   if markets else [])
     return result
 
@@ -753,7 +779,6 @@ def sparkline(points):
         y = h - pad - (value - low) * (h - 2 * pad) / (high - low) if high != low else h / 2
         coords.append(f"{_coord(x)},{_coord(y)}")
     return {"points": " ".join(coords), "dot": None}
-
 
 
 def _sign(value):

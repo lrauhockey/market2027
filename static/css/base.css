@@ -433,13 +433,19 @@ table.data td.when {
   vector-effect: non-scaling-stroke;
 }
 
+.chart-svg .marker {
+  r: 7px;
+}
+
 .marker-buy { fill: var(--color-success-base); }
 .marker-sell { fill: var(--color-danger-base); }
 
+/* Its own width (not the room right of the guide), so it reads the same at both sides of the plot. */
 .chart-tip {
   position: absolute;
   top: 8px;
   z-index: 1;
+  width: max-content;
   max-width: min(320px, 48%);
   padding: 6px 8px;
   background: var(--surface-overlay);
@@ -447,7 +453,7 @@ table.data td.when {
   font-size: 12px;
   pointer-events: none;
   transform: translateX(8px);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .chart-tip.tip-left {
@@ -506,7 +512,7 @@ table.data td.trend {
 
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
 
@@ -693,6 +699,7 @@ table.data td.sym.long {
   overflow-wrap: anywhere;
 }
 
+.symbol-head p + .muted,
 .measures + .error-line,
 .measures + .muted,
 .muted + .measures,
@@ -809,6 +816,10 @@ table.data tr.this-fill td {
   white-space: nowrap;
 }
 
+.lane-ticks .start {
+  transform: none;
+}
+
 .lane-ticks .now-label {
   right: 0;
   transform: none;
@@ -847,8 +858,26 @@ table.data tr.this-fill td {
     min-width: 240px;
   }
 
-  .x-ticks .minor {
+  .x-ticks .minor,
+  .lane-ticks .wide-only {
     display: none;
+  }
+
+  /* The tooltip spans the plot's width under its x axis (over what follows, without moving the layout):
+     beside the guide it would be too narrow. `left` is set inline by the chart script. */
+  .chart-tip,
+  .chart-tip.tip-left {
+    top: calc(100% + 26px);
+    left: 0 !important;
+    right: 0;
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+
+  /* Fill markers scale with the plot: keep them about 9 px across. */
+  .chart-svg .marker {
+    r: 14px;
   }
 
   .x-ticks,
